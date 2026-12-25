@@ -70,6 +70,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/rooms/{id}/members/{botId}", s.handleRemoveRoomMember)
 	mux.HandleFunc("GET /api/rooms/{id}/messages", s.handleListRoomMessages)
 	mux.HandleFunc("POST /api/rooms/{id}/messages", s.handlePostRoomMessage)
+	mux.HandleFunc("GET /api/repos/namespaces", s.handleListNamespaces)
+	mux.HandleFunc("GET /api/repos", s.handleListRepos)
+	mux.HandleFunc("POST /api/repos", s.handleCreateRepo)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))
@@ -131,16 +134,26 @@ func (s *Server) handleListBots(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateBot(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-		Executor string `json:"executor"`
-		Workdir  string `json:"workdir"`
+		Provider string  `json:"provider"`
+		Model    string  `json:"model"`
+		Executor string  `json:"executor"`
+		Workdir  string  `json:"workdir"`
+		Repo     *string `json:"repo"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	bot, err := s.Store.UpdateBotConfig(r.Context(), r.PathValue("id"), in.Provider, in.Model, in.Executor, in.Workdir)
+	existing, err := s.Store.GetBot(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	repoVal := existing.Repo
+	if in.Repo != nil {
+		repoVal = *in.Repo
+	}
+	bot, err := s.Store.UpdateBotConfig(r.Context(), r.PathValue("id"), in.Provider, in.Model, in.Executor, in.Workdir, repoVal)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

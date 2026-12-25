@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Hash, Plus, SquareTerminal, X } from "lucide-react";
+import { GitBranch, Hash, Plus, SquareTerminal, X } from "lucide-react";
 import { prefetchBot, useBots, useCreateBot, useCreateRoom, useRooms } from "../api/queries";
-import { EXECUTOR_PRESETS, MODEL_SUGGESTIONS, PROVIDER_PRESETS } from "../api/types";
+import { MODEL_SUGGESTIONS, PROVIDER_PRESETS } from "../api/types";
 import { cn } from "../lib/utils";
+import { RepoPicker } from "./repo-picker";
 import { BotMark, ModelPicker } from "./shared";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -35,28 +36,31 @@ export function Sidebar({
 
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
+  const [repo, setRepo] = useState("");
   const [provider, setProvider] = useState("openrouter");
   const [model, setModel] = useState("anthropic/claude-sonnet-4");
-  const [executor, setExecutor] = useState("pi-acp");
   const [err, setErr] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) {
-      setErr("Enter a bot name first.");
+    const fallbackName = repo ? repo.split("/").pop() ?? "" : "";
+    const finalName = name.trim() || fallbackName;
+    if (!finalName) {
+      setErr("Enter a bot name or pick a repository.");
       return;
     }
     setErr("");
     try {
       const created = await createBot.mutateAsync({
-        name: name.trim(),
-        role: role.trim() || "Assistant",
+        name: finalName,
+        role: role.trim() || (repo ? `Engineer on ${repo}` : "Assistant"),
         provider,
         model: model.trim(),
-        executor: provider === "agy" ? executor.trim() || "pi-acp" : "",
+        repo: repo.trim(),
       });
       setName("");
       setRole("");
+      setRepo("");
       setShowNewBot(false);
       navigate({ to: "/bots/$botId", params: { botId: created.id } });
     } catch {
@@ -108,9 +112,18 @@ export function Sidebar({
 
       {showNewBot && (
         <form onSubmit={handleSubmit} className="space-y-2 border-b border-zinc-200 bg-white p-3">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">New Bot</div>
+          <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Spawn Bot</div>
+          <RepoPicker
+            value={repo}
+            onChange={(nextRepo) => {
+              setRepo(nextRepo);
+              if (!name.trim() && nextRepo) {
+                setName(nextRepo.split("/").pop() ?? "");
+              }
+            }}
+          />
           <Input placeholder="Bot name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          <Input placeholder="Role" value={role} onChange={(e) => setRole(e.target.value)} />
+          <Input placeholder="Role (optional)" value={role} onChange={(e) => setRole(e.target.value)} />
           <Select
             value={provider}
             onChange={(e) => {
@@ -125,17 +138,10 @@ export function Sidebar({
             ))}
           </Select>
           <ModelPicker provider={provider} value={model} onChange={setModel} searchable />
-          {provider === "agy" && (
-            <Select value={executor} onChange={(e) => setExecutor(e.target.value)}>
-              {EXECUTOR_PRESETS.map((ex) => (
-                <option key={ex} value={ex}>ACP: {ex}</option>
-              ))}
-            </Select>
-          )}
           {err && <div className="text-[11px] font-medium text-red-600">{err}</div>}
           <div className="flex items-center gap-2 pt-0.5">
             <Button type="submit" className="flex-1" disabled={createBot.isPending}>
-              Create Bot
+              Spawn Bot
             </Button>
             <Button type="button" variant="outline" onClick={() => setShowNewBot(false)}>
               Cancel
@@ -163,8 +169,15 @@ export function Sidebar({
               <BotMark name={b.name} active={active} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-semibold text-zinc-900">{b.name}</div>
-                <div className="truncate text-[11px] text-zinc-500">
-                  {b.provider || "agy"} &middot; {b.role}
+                <div className="flex items-center gap-1 truncate text-[11px] text-zinc-500">
+                  {b.repo ? (
+                    <>
+                      <GitBranch className="h-3 w-3 shrink-0 text-zinc-400" />
+                      <span className="truncate">{b.repo}</span>
+                    </>
+                  ) : (
+                    <span className="truncate">{b.role}</span>
+                  )}
                 </div>
               </div>
             </Link>

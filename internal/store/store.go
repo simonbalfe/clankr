@@ -22,6 +22,7 @@ type Bot struct {
 	Executor         string `json:"executor"`
 	Memory           string `json:"memory"`
 	Workdir          string `json:"workdir"`
+	Repo             string `json:"repo"`
 	ContextWindow    int    `json:"context_window"`
 	ReserveTokens    int    `json:"reserve_tokens"`
 	KeepRecentTokens int    `json:"keep_recent_tokens"`
@@ -368,6 +369,7 @@ func (s *Store) migrate() error {
 	}
 	_, _ = s.db.Exec(`ALTER TABLE bots ADD COLUMN executor TEXT NOT NULL DEFAULT 'pi-acp'`)
 	_, _ = s.db.Exec(`ALTER TABLE bots ADD COLUMN provider TEXT NOT NULL DEFAULT 'agy'`)
+	_, _ = s.db.Exec(`ALTER TABLE bots ADD COLUMN repo TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE runs ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE runs ADD COLUMN parent_span_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE inbox ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''`)
@@ -399,9 +401,9 @@ func (s *Store) CreateBot(ctx context.Context, b Bot) (Bot, error) {
 	}
 	b.CreatedAt = time.Now().UnixMilli()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO bots (id, name, role, provider, model, executor, memory, workdir, context_window, reserve_tokens, keep_recent_tokens, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.CreatedAt,
+		INSERT INTO bots (id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.ID, b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.CreatedAt,
 	)
 	return b, err
 }
@@ -409,15 +411,15 @@ func (s *Store) CreateBot(ctx context.Context, b Bot) (Bot, error) {
 func (s *Store) GetBot(ctx context.Context, idOrName string) (Bot, error) {
 	var b Bot
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, role, provider, model, executor, memory, workdir, context_window, reserve_tokens, keep_recent_tokens, created_at
+		SELECT id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at
 		FROM bots WHERE id = ? OR name = ?`, idOrName, idOrName,
-	).Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt)
+	).Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt)
 	return b, err
 }
 
 func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, role, provider, model, executor, memory, workdir, context_window, reserve_tokens, keep_recent_tokens, created_at
+		SELECT id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at
 		FROM bots ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
@@ -426,7 +428,7 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	var out []Bot
 	for rows.Next() {
 		var b Bot
-		if err := rows.Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -434,7 +436,7 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateBotConfig(ctx context.Context, botID, provider, model, executor, workdir string) (Bot, error) {
+func (s *Store) UpdateBotConfig(ctx context.Context, botID, provider, model, executor, workdir, repo string) (Bot, error) {
 	b, err := s.GetBot(ctx, botID)
 	if err != nil {
 		return Bot{}, err
@@ -451,7 +453,8 @@ func (s *Store) UpdateBotConfig(ctx context.Context, botID, provider, model, exe
 	if workdir != "" {
 		b.Workdir = workdir
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE bots SET provider = ?, model = ?, executor = ?, workdir = ? WHERE id = ?`, b.Provider, b.Model, b.Executor, b.Workdir, b.ID)
+	b.Repo = strings.TrimSpace(repo)
+	_, err = s.db.ExecContext(ctx, `UPDATE bots SET provider = ?, model = ?, executor = ?, workdir = ?, repo = ? WHERE id = ?`, b.Provider, b.Model, b.Executor, b.Workdir, b.Repo, b.ID)
 	return b, err
 }
 

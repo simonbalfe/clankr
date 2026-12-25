@@ -1139,6 +1139,9 @@ func (s *Supervisor) runSubagent(parentCtx context.Context, parent store.Bot, ro
 func buildSystemPrompt(bot store.Bot, skills []store.Skill, allBots []store.Bot) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "You are %s.\nRole: %s\n", bot.Name, bot.Role)
+	if bot.Repo != "" {
+		fmt.Fprintf(&sb, "Attached Repository: %s\nWhen working on code, call sandbox_clone_repo with repo %q if it is not already cloned, then edit, test, commit, and push there.\n", bot.Repo, bot.Repo)
+	}
 	if bot.Memory != "" {
 		fmt.Fprintf(&sb, "\nPersistent Memory:\n%s\n", bot.Memory)
 	}

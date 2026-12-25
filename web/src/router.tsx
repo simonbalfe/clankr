@@ -9,7 +9,7 @@ import {
   useRouterState,
   useSearch,
 } from "@tanstack/react-router";
-import { Activity, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
+import { Activity, GitBranch, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
 import {
   useBotEvents,
   useBotRuns,
@@ -159,13 +159,20 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
           <div className="flex min-w-0 items-center gap-2.5">
             {bot && <BotMark name={bot.name} active />}
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-zinc-950">
-                {bot ? bot.name : "Select a Bot"}
+              <div className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold text-zinc-950">
+                  {bot ? bot.name : "Select a Bot"}
+                </span>
+                {bot?.repo && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600">
+                    <GitBranch className="h-3 w-3 text-zinc-400" />
+                    {bot.repo}
+                  </span>
+                )}
               </div>
               {bot && (
-                <div className="truncate font-mono text-[11px] text-zinc-500">
-                  {bot.provider || "agy"} / {bot.model}
-                  {bot.provider === "agy" && bot.executor ? ` (${bot.executor})` : ""}
+                <div className="truncate text-[11px] text-zinc-500">
+                  {bot.role}
                 </div>
               )}
             </div>

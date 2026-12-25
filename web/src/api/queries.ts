@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type {
+  ArtifactsRepo,
   Bot,
   CreatedWebhook,
   CronJob,
@@ -11,6 +12,7 @@ import type {
   ModelOption,
   OTelSpan,
   ProviderStatus,
+  RepoNamespace,
   Room,
   RoomMessage,
   Run,
@@ -37,6 +39,8 @@ export const qk = {
   trace: (traceId: string) => ["traces", traceId] as const,
   rooms: ["rooms"] as const,
   roomMessages: (roomId: string) => ["rooms", roomId, "messages"] as const,
+  repoNamespaces: ["repos", "namespaces"] as const,
+  repos: (ns: string) => ["repos", ns] as const,
 };
 
 export async function prefetchBot(qc: QueryClient, botId: string) {
@@ -145,10 +149,28 @@ export function useTraceSpans(traceId: string) {
   });
 }
 
+export function useRepoNamespaces(enabled = true) {
+  return useQuery({
+    queryKey: qk.repoNamespaces,
+    queryFn: () => api<RepoNamespace[]>("/api/repos/namespaces"),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useNamespaceRepos(namespace: string) {
+  return useQuery({
+    queryKey: qk.repos(namespace),
+    queryFn: () => api<ArtifactsRepo[]>(`/api/repos?namespace=${encodeURIComponent(namespace)}`),
+    enabled: Boolean(namespace),
+    staleTime: 60_000,
+  });
+}
+
 export function useCreateBot() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { name: string; role: string; provider: string; model: string; executor: string }) =>
+    mutationFn: (body: { name: string; role: string; provider: string; model: string; repo?: string }) =>
       api<Bot>("/api/bots", { method: "POST", body: JSON.stringify(body) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.bots }),
   });
@@ -157,7 +179,7 @@ export function useCreateBot() {
 export function useUpdateBot(botId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { provider: string; model: string; executor: string; workdir: string }) =>
+    mutationFn: (body: { provider: string; model: string; repo?: string }) =>
       api<Bot>(`/api/bots/${botId}`, { method: "PATCH", body: JSON.stringify(body) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.bots }),
   });

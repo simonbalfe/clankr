@@ -28,7 +28,6 @@ import {
   useUpsertSkill,
 } from "../api/queries";
 import {
-  EXECUTOR_PRESETS,
   MODEL_SUGGESTIONS,
   PROVIDER_PRESETS,
   type Bot,
@@ -38,6 +37,7 @@ import {
   type ProviderStatus,
 } from "../api/types";
 import { cn } from "../lib/utils";
+import { RepoPicker } from "./repo-picker";
 import { ModelPicker, SectionLabel } from "./shared";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -47,26 +47,23 @@ import { Textarea } from "./ui/textarea";
 
 function BotTab({ bot }: { bot: Bot }) {
   const updateBot = useUpdateBot(bot.id);
-  const [provider, setProvider] = useState(bot.provider || "agy");
+  const [provider, setProvider] = useState(bot.provider || "openrouter");
   const [model, setModel] = useState(bot.model);
-  const [executor, setExecutor] = useState(bot.executor || "pi-acp");
-  const [workdir, setWorkdir] = useState(bot.workdir || "");
+  const [repo, setRepo] = useState(bot.repo || "");
   const [saved, setSaved] = useState("");
 
   useEffect(() => {
-    setProvider(bot.provider || "agy");
+    setProvider(bot.provider || "openrouter");
     setModel(bot.model);
-    setExecutor(bot.executor || "pi-acp");
-    setWorkdir(bot.workdir || "");
-  }, [bot.id, bot.provider, bot.model, bot.executor, bot.workdir]);
+    setRepo(bot.repo || "");
+  }, [bot.id, bot.provider, bot.model, bot.repo]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     await updateBot.mutateAsync({
       provider,
       model,
-      executor: provider === "agy" ? executor : "",
-      workdir,
+      repo,
     });
     setSaved("Saved");
     setTimeout(() => setSaved(""), 1600);
@@ -74,8 +71,9 @@ function BotTab({ bot }: { bot: Bot }) {
 
   return (
     <>
-      <SectionLabel>Model &amp; Runtime</SectionLabel>
+      <SectionLabel>Bot Settings</SectionLabel>
       <form onSubmit={handleSave} className="space-y-2 rounded-md border border-zinc-200 bg-white p-3">
+        <RepoPicker value={repo} onChange={setRepo} />
         <Select
           value={provider}
           onChange={(e) => {
@@ -90,20 +88,6 @@ function BotTab({ bot }: { bot: Bot }) {
           ))}
         </Select>
         <ModelPicker provider={provider} value={model} onChange={setModel} searchable />
-        {provider === "agy" && (
-          <>
-            <Input
-              list="edit-bot-executors"
-              placeholder="ACP binary (e.g. pi-acp, agy acp)"
-              value={executor}
-              onChange={(e) => setExecutor(e.target.value)}
-            />
-            <datalist id="edit-bot-executors">
-              {EXECUTOR_PRESETS.map((ex) => <option key={ex} value={ex} />)}
-            </datalist>
-          </>
-        )}
-        <Input placeholder="Workspace folder" value={workdir} onChange={(e) => setWorkdir(e.target.value)} />
         <div className="space-y-1.5 pt-1">
           <Button type="submit" className="w-full" disabled={updateBot.isPending}>Save Bot</Button>
           {saved && <div className="text-center text-xs font-medium text-emerald-600">{saved}</div>}

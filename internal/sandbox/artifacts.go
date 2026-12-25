@@ -10,6 +10,11 @@ import (
 	"strings"
 )
 
+type ArtifactsNamespace struct {
+	Namespace string `json:"namespace"`
+	RepoCount int    `json:"repo_count"`
+}
+
 type ArtifactsRepo struct {
 	Name          string `json:"name"`
 	Namespace     string `json:"namespace,omitempty"`
@@ -78,6 +83,18 @@ func extractJSONPayload(raw []byte) []byte {
 		}
 	}
 	return trimmed
+}
+
+func (a *ArtifactsClient) ListNamespaces(ctx context.Context) ([]ArtifactsNamespace, error) {
+	raw, err := a.runWrangler(ctx, "artifacts", "namespaces", "list", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var out []ArtifactsNamespace
+	if err := json.Unmarshal(extractJSONPayload(raw), &out); err != nil {
+		return nil, fmt.Errorf("parse artifacts namespaces: %w", err)
+	}
+	return out, nil
 }
 
 func (a *ArtifactsClient) ListRepos(ctx context.Context, namespace string) ([]ArtifactsRepo, error) {

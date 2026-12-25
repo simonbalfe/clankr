@@ -7,6 +7,20 @@ export type Bot = {
   executor: string;
   memory: string;
   workdir: string;
+  repo: string;
+};
+
+export type RepoNamespace = {
+  namespace: string;
+  repo_count: number;
+};
+
+export type ArtifactsRepo = {
+  name: string;
+  namespace?: string;
+  default_branch: string;
+  read_only: boolean;
+  remote?: string;
 };
 
 export type Thread = {
