@@ -108,40 +108,62 @@ export function ChatView({
             </div>
           )}
 
-          {messages.map((m) => (
-            <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
-              <div
-                className={cn(
-                  "max-w-[80%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                  m.role === "user" && "bg-zinc-900 text-zinc-50",
-                  m.role === "assistant" && "border border-zinc-200 bg-zinc-50 text-zinc-900",
-                  m.role === "tool" && "border border-zinc-200 bg-white font-mono text-xs text-zinc-700"
-                )}
-              >
-                {m.role === "tool" ? (
-                  <div className="whitespace-pre-wrap break-words">{m.content}</div>
-                ) : (
-                  <Markdown
-                    text={m.content}
-                    invert={m.role === "user"}
-                    onWidgetAction={m.role === "assistant" ? (txt) => void submitPrompt(txt) : undefined}
-                  />
-                )}
-                {m.tool_calls && m.tool_calls.length > 0 && (
-                  <div className="mt-2 space-y-1">
-                    {m.tool_calls.map((tc) => (
-                      <div
-                        key={tc.id}
-                        className="break-all rounded border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] text-zinc-700"
-                      >
-                        {tc.function.name}({tc.function.arguments})
-                      </div>
-                    ))}
-                  </div>
-                )}
+          {messages.map((m) => {
+            if (m.role === "tool") {
+              const preview = m.content.length > 90 ? `${m.content.slice(0, 90).replace(/\s+/g, " ")}...` : m.content;
+              return (
+                <div key={m.id} className="flex w-full justify-start">
+                  <details className="max-w-[80%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500">
+                    <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
+                      Tool output ({m.content.length.toLocaleString()} chars) &middot; {preview}
+                    </summary>
+                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                      {m.content}
+                    </pre>
+                  </details>
+                </div>
+              );
+            }
+            const hasContent = Boolean(m.content && m.content.trim());
+            const hasToolCalls = Boolean(m.tool_calls && m.tool_calls.length > 0);
+            return (
+              <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
+                <div
+                  className={cn(
+                    "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
+                    m.role === "user" && "bg-zinc-900 text-zinc-50",
+                    m.role === "assistant" && hasContent && "border border-zinc-200 bg-zinc-50 text-zinc-900",
+                    m.role === "assistant" && !hasContent && "p-0"
+                  )}
+                >
+                  {hasContent && (
+                    <Markdown
+                      text={m.content}
+                      invert={m.role === "user"}
+                      onWidgetAction={m.role === "assistant" ? (txt) => void submitPrompt(txt) : undefined}
+                    />
+                  )}
+                  {hasToolCalls && (
+                    <div className={cn("space-y-1", hasContent && "mt-2")}>
+                      {m.tool_calls!.map((tc) => (
+                        <details
+                          key={tc.id}
+                          className="rounded-md border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-500"
+                        >
+                          <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-600 hover:text-zinc-900">
+                            Ran {tc.function.name}
+                          </summary>
+                          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                            {tc.function.arguments}
+                          </pre>
+                        </details>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
 
           {showPending && pendingMsg && (
             <div className="flex w-full justify-end">

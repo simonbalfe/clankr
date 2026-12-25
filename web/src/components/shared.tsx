@@ -12,6 +12,10 @@ marked.setOptions({ breaks: true, gfm: true });
 type Segment = { kind: "md"; text: string } | { kind: "widget"; html: string };
 
 function splitWidgets(text: string): Segment[] {
+  const trimmed = text.trim();
+  if (/^(<!doctype\s+html|<html[\s>])/i.test(trimmed)) {
+    return [{ kind: "widget", html: trimmed }];
+  }
   const re = /```(widget|html)\r?\n([\s\S]*?)```/gi;
   const out: Segment[] = [];
   let last = 0;
