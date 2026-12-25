@@ -161,6 +161,8 @@ func (s *Store) actorDB(botID string) (*sql.DB, error) {
 		return nil, err
 	}
 
+	s.migrateLegacyActorData(context.Background(), botID, db)
+
 	s.actorsMu.Lock()
 	if existing, ok := s.actors[botID]; ok {
 		existing.lastUsed = time.Now()
@@ -170,8 +172,6 @@ func (s *Store) actorDB(botID string) (*sql.DB, error) {
 	}
 	s.actors[botID] = &actorHandle{db: db, lastUsed: time.Now()}
 	s.actorsMu.Unlock()
-
-	s.migrateLegacyActorData(context.Background(), botID, db)
 	return db, nil
 }
 
