@@ -133,27 +133,12 @@ func (s *Server) handleListBots(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateBot(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Provider string  `json:"provider"`
-		Model    string  `json:"model"`
-		Executor string  `json:"executor"`
-		Workdir  string  `json:"workdir"`
-		Repo     *string `json:"repo"`
-	}
+	var in store.BotPatch
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	existing, err := s.Store.GetBot(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
-		return
-	}
-	repoVal := existing.Repo
-	if in.Repo != nil {
-		repoVal = *in.Repo
-	}
-	bot, err := s.Store.UpdateBotConfig(r.Context(), r.PathValue("id"), in.Provider, in.Model, in.Executor, in.Workdir, repoVal)
+	bot, err := s.Store.PatchBot(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return

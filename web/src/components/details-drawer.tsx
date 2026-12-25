@@ -47,20 +47,26 @@ import { Textarea } from "./ui/textarea";
 
 function BotTab({ bot }: { bot: Bot }) {
   const updateBot = useUpdateBot(bot.id);
+  const [name, setName] = useState(bot.name);
+  const [role, setRole] = useState(bot.role);
   const [provider, setProvider] = useState(bot.provider || "openrouter");
   const [model, setModel] = useState(bot.model);
   const [repo, setRepo] = useState(bot.repo || "");
   const [saved, setSaved] = useState("");
 
   useEffect(() => {
+    setName(bot.name);
+    setRole(bot.role);
     setProvider(bot.provider || "openrouter");
     setModel(bot.model);
     setRepo(bot.repo || "");
-  }, [bot.id, bot.provider, bot.model, bot.repo]);
+  }, [bot.id, bot.name, bot.role, bot.provider, bot.model, bot.repo]);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     await updateBot.mutateAsync({
+      name,
+      role,
       provider,
       model,
       repo,
@@ -73,6 +79,8 @@ function BotTab({ bot }: { bot: Bot }) {
     <>
       <SectionLabel>Bot Settings</SectionLabel>
       <form onSubmit={handleSave} className="space-y-2 rounded-md border border-zinc-200 bg-white p-3">
+        <Input placeholder="Bot name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Input placeholder="Role" value={role} onChange={(e) => setRole(e.target.value)} />
         <RepoPicker value={repo} onChange={setRepo} />
         <Select
           value={provider}

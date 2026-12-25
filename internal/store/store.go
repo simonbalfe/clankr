@@ -436,25 +436,64 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateBotConfig(ctx context.Context, botID, provider, model, executor, workdir, repo string) (Bot, error) {
+type BotPatch struct {
+	Name             *string `json:"name"`
+	Role             *string `json:"role"`
+	Provider         *string `json:"provider"`
+	Model            *string `json:"model"`
+	Executor         *string `json:"executor"`
+	Memory           *string `json:"memory"`
+	Workdir          *string `json:"workdir"`
+	Repo             *string `json:"repo"`
+	ContextWindow    *int    `json:"context_window"`
+	ReserveTokens    *int    `json:"reserve_tokens"`
+	KeepRecentTokens *int    `json:"keep_recent_tokens"`
+}
+
+func (s *Store) PatchBot(ctx context.Context, botID string, p BotPatch) (Bot, error) {
 	b, err := s.GetBot(ctx, botID)
 	if err != nil {
 		return Bot{}, err
 	}
-	if provider != "" {
-		b.Provider = provider
+	if p.Name != nil && strings.TrimSpace(*p.Name) != "" {
+		b.Name = strings.TrimSpace(*p.Name)
 	}
-	if model != "" {
-		b.Model = model
+	if p.Role != nil {
+		b.Role = strings.TrimSpace(*p.Role)
 	}
-	if executor != "" {
-		b.Executor = executor
+	if p.Provider != nil && strings.TrimSpace(*p.Provider) != "" {
+		b.Provider = strings.TrimSpace(*p.Provider)
 	}
-	if workdir != "" {
-		b.Workdir = workdir
+	if p.Model != nil && strings.TrimSpace(*p.Model) != "" {
+		b.Model = strings.TrimSpace(*p.Model)
 	}
-	b.Repo = strings.TrimSpace(repo)
-	_, err = s.db.ExecContext(ctx, `UPDATE bots SET provider = ?, model = ?, executor = ?, workdir = ?, repo = ? WHERE id = ?`, b.Provider, b.Model, b.Executor, b.Workdir, b.Repo, b.ID)
+	if p.Executor != nil {
+		b.Executor = strings.TrimSpace(*p.Executor)
+	}
+	if p.Memory != nil {
+		b.Memory = *p.Memory
+	}
+	if p.Workdir != nil {
+		b.Workdir = strings.TrimSpace(*p.Workdir)
+	}
+	if p.Repo != nil {
+		b.Repo = strings.TrimSpace(*p.Repo)
+	}
+	if p.ContextWindow != nil && *p.ContextWindow > 0 {
+		b.ContextWindow = *p.ContextWindow
+	}
+	if p.ReserveTokens != nil && *p.ReserveTokens > 0 {
+		b.ReserveTokens = *p.ReserveTokens
+	}
+	if p.KeepRecentTokens != nil && *p.KeepRecentTokens > 0 {
+		b.KeepRecentTokens = *p.KeepRecentTokens
+	}
+	_, err = s.db.ExecContext(ctx, `
+		UPDATE bots
+		SET name = ?, role = ?, provider = ?, model = ?, executor = ?, memory = ?, workdir = ?, repo = ?, context_window = ?, reserve_tokens = ?, keep_recent_tokens = ?
+		WHERE id = ?`,
+		b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.ID,
+	)
 	return b, err
 }
 

@@ -179,7 +179,7 @@ export function useCreateBot() {
 export function useUpdateBot(botId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { provider: string; model: string; repo?: string }) =>
+    mutationFn: (body: { name?: string; role?: string; provider?: string; model?: string; repo?: string; memory?: string }) =>
       api<Bot>(`/api/bots/${botId}`, { method: "PATCH", body: JSON.stringify(body) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.bots }),
   });
