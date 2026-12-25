@@ -54,13 +54,21 @@ type botActor struct {
 	wake  chan struct{}
 }
 
+func defaultSandbox(sessionDir string) sandbox.Provider {
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("CLANKR_SANDBOX")))
+	if mode == "sbx" || (mode == "" && sandbox.ResolveSBXKey() != "") {
+		return sandbox.NewSBX(os.Getenv("SBX_API_URL"), "", os.Getenv("CLANKR_SANDBOX_IMAGE"))
+	}
+	return sandbox.NewDocker(filepath.Join(filepath.Dir(sessionDir), "workspaces"), os.Getenv("CLANKR_SANDBOX_IMAGE"))
+}
+
 func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, sessionDir string) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Supervisor{
-		Store:      st,
-		Tools:      tools.NewRegistry(),
+		Store:       st,
+		Tools:       tools.NewRegistry(),
 		MCP:         mcp.NewClient(),
-		Sandbox:     sandbox.NewDocker(filepath.Join(filepath.Dir(sessionDir), "workspaces"), os.Getenv("CLANKR_SANDBOX_IMAGE")),
+		Sandbox:     defaultSandbox(sessionDir),
 		LLM:         client,
 		Executor:    runner,
 		SessionDir:  sessionDir,
@@ -227,6 +235,31 @@ func (s *Supervisor) registerBuiltinTools() {
 			}
 			b, _ := json.Marshal(files)
 			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_preview",
+		Description: "Expose a temporary preview URL for a web app running on a port inside this bot's Firecracker microVM sandbox (sbx).",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"port": map[string]any{"type": "integer"},
+			},
+			"required": []string{"port"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			p, ok := s.Sandbox.(sandbox.Previewer)
+			if !ok {
+				return "", fmt.Errorf("sandbox previews require CLANKR_SANDBOX=sbx")
+			}
+			var args struct {
+				Port int `json:"port"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return p.Preview(ctx, api.Bot.ID, args.Port)
 		},
 	})
 	s.Tools.Register(tools.Tool{

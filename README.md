@@ -10,7 +10,7 @@ Durable AI agent runtime with SQLite-on-S3 state, built-in OpenTelemetry tracing
 - **Shared MCP servers & skills:** Streamable-HTTP MCP tools and Markdown skills injected across both direct LLM and ACP runs.
 - **Webhooks & cron triggers:** Authenticated per-bot webhooks (`POST /api/webhooks/{id}` with `X-Webhook-Secret` / `Bearer`) and built-in cron schedules (`every 15m`, `0 9 * * 1-5`, `@daily`) with zero external deps.
 - **Bot directory & group chats:** Every bot sees all other bots (via system prompt + `list_bots` tool) and can collaborate in multi-bot group chats (`/rooms/$roomId`) with `@mention` routing and hop limits.
-- **Zero-credential per-bot sandboxes (`internal/sandbox`):** Pluggable `sandbox.Provider` interface with a Docker backend (`python:3.12-slim` default, `--cap-drop ALL`, 512 MB / 1 CPU limit, zero host secrets, auto-removed when the bot sleeps). Exposes `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, and `sandbox_list_files`.
+- **Zero-credential per-bot sandboxes (`internal/sandbox`):** Pluggable `sandbox.Provider` interface supporting Stan's `sbx` Firecracker microVMs (`https://sbx.stannaz.uk/api`, auto-selected when `SBX_API_KEY` or a saved `sbx` login key is present) and local Docker (`python:3.12-slim` default, `--cap-drop ALL`, 512 MB / 1 CPU limit). Zero host secrets inside the sandbox; auto-stopped when the bot sleeps. Exposes `sandbox_exec`, `sandbox_read_file`, `sandbox_write_file`, `sandbox_list_files`, and `sandbox_preview`.
 - **Built-in OpenTelemetry tracing:** Nested `gen_ai.*` spans (`invoke_agent`, `chat`, `execute_tool`, `acp.update`) stored in `telemetry.db` with a 3-column waterfall inspector.
 - **Single-binary desktop app:** Native macOS `.app` via Wails v2 + React, Tailwind v4, shadcn/ui, TanStack Query, and TanStack Router.
 
@@ -52,6 +52,10 @@ All environment variables are optional; without S3 settings, `clankr` uses local
 | `OPENROUTER_API_KEY` | — | OpenRouter API key (or set in UI) |
 | `GEMINI_API_KEY` | — | Gemini API key (or set in UI) |
 | `OPENAI_API_KEY` | — | OpenAI API key (or set in UI) |
+| `CLANKR_SANDBOX` | auto (`sbx` if key found, else `docker`) | Sandbox backend (`sbx` or `docker`) |
+| `SBX_API_KEY` | `~/.config/sbx/key` or macOS App Support | API key for Stan's `sbx` Firecracker microVMs |
+| `SBX_API_URL` | `https://sbx.stannaz.uk/api` | Override `sbx` API base URL |
+| `CLANKR_SANDBOX_IMAGE` | `python:3.12-slim` (Docker) | Override sandbox container/VM image |
 
 ## Tests
 
