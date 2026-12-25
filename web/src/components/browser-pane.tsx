@@ -26,14 +26,27 @@ export function BrowserPane({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [ripple, setRipple] = useState<{ x: number; y: number } | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const vpRef = useRef<{ w: number; h: number }>({ w: 800, h: 900 });
   const busyRef = useRef(false);
+
+  const measureViewport = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return vpRef.current;
+    const rect = el.getBoundingClientRect();
+    const w = Math.max(360, Math.round(rect.width));
+    const h = Math.max(360, Math.round(rect.height));
+    vpRef.current = { w, h };
+    return { w, h };
+  }, []);
 
   const fetchFrame = useCallback(async () => {
     if (busyRef.current) return;
     busyRef.current = true;
+    const { w, h } = measureViewport();
     try {
-      const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/frame`);
+      const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/frame?w=${w}&h=${h}`);
       setFrame(next);
       setUrlInput((prev) => (prev ? prev : next.url || ""));
       setErr("");
@@ -42,7 +55,17 @@ export function BrowserPane({
     } finally {
       busyRef.current = false;
     }
-  }, [botId]);
+  }, [botId, measureViewport]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      measureViewport();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureViewport]);
 
   useEffect(() => {
     setFrame(null);
@@ -63,13 +86,14 @@ export function BrowserPane({
     e.preventDefault();
     const target = urlInput.trim();
     if (!target) return;
+    const { w, h } = measureViewport();
     setBusy(true);
     busyRef.current = true;
     setErr("");
     try {
       const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/navigate`, {
         method: "POST",
-        body: JSON.stringify({ url: target }),
+        body: JSON.stringify({ url: target, width: w, height: h }),
       });
       setFrame(next);
       setUrlInput(next.url || target);
@@ -85,19 +109,20 @@ export function BrowserPane({
     const img = imgRef.current;
     if (!img || !frame) return;
     const rect = img.getBoundingClientRect();
+    const { w, h } = measureViewport();
     const rx = (e.clientX - rect.left) / rect.width;
     const ry = (e.clientY - rect.top) / rect.height;
-    const x = Math.round(rx * (frame.width || 1280));
-    const y = Math.round(ry * (frame.height || 800));
+    const x = Math.round(rx * (frame.width || w));
+    const y = Math.round(ry * (frame.height || h));
     setRipple({ x: rx * 100, y: ry * 100 });
-    setTimeout(() => setRipple(null), 400);
+    setTimeout(() => setRipple(null), 350);
 
     setBusy(true);
     busyRef.current = true;
     try {
       const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/click`, {
         method: "POST",
-        body: JSON.stringify({ x, y }),
+        body: JSON.stringify({ x, y, width: w, height: h }),
       });
       setFrame(next);
       if (next.url) setUrlInput(next.url);
@@ -111,11 +136,12 @@ export function BrowserPane({
 
   async function handleWheel(e: React.WheelEvent<HTMLDivElement>) {
     if (busyRef.current) return;
+    const { w, h } = measureViewport();
     busyRef.current = true;
     try {
       const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/scroll`, {
         method: "POST",
-        body: JSON.stringify({ delta_y: Math.round(e.deltaY) }),
+        body: JSON.stringify({ delta_y: Math.round(e.deltaY), width: w, height: h }),
       });
       setFrame(next);
     } finally {
@@ -128,12 +154,13 @@ export function BrowserPane({
     if (!typeInput) return;
     const text = typeInput;
     setTypeInput("");
+    const { w, h } = measureViewport();
     setBusy(true);
     busyRef.current = true;
     try {
       const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/input`, {
         method: "POST",
-        body: JSON.stringify({ text, key: "Enter" }),
+        body: JSON.stringify({ text, key: "Enter", width: w, height: h }),
       });
       setFrame(next);
       if (next.url) setUrlInput(next.url);
@@ -146,12 +173,13 @@ export function BrowserPane({
   }
 
   async function sendKey(key: string) {
+    const { w, h } = measureViewport();
     setBusy(true);
     busyRef.current = true;
     try {
       const next = await api<BrowserFrame>(`/api/bots/${botId}/browser/input`, {
         method: "POST",
-        body: JSON.stringify({ key }),
+        body: JSON.stringify({ key, width: w, height: h }),
       });
       setFrame(next);
       if (next.url) setUrlInput(next.url);
@@ -162,7 +190,7 @@ export function BrowserPane({
   }
 
   return (
-    <aside className="flex w-[44%] min-w-[360px] max-w-[760px] shrink-0 flex-col overflow-hidden border-l border-zinc-200 bg-zinc-50">
+    <aside className="flex w-1/2 min-w-0 shrink-0 flex-col overflow-hidden border-l border-zinc-200 bg-white">
       <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5">
         <Globe className="h-4 w-4 shrink-0 text-zinc-500" />
         <form onSubmit={handleNavigate} className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -192,17 +220,18 @@ export function BrowserPane({
       </div>
 
       <div
-        className="relative flex flex-1 items-center justify-center overflow-auto bg-zinc-900 p-3"
+        ref={viewportRef}
+        className="relative flex-1 overflow-hidden bg-white"
         onWheel={handleWheel}
       >
         {frame?.image_base64 ? (
-          <div className="relative w-full overflow-hidden rounded-md border border-zinc-700 bg-white shadow-sm">
+          <>
             <img
               ref={imgRef}
               src={`data:image/jpeg;base64,${frame.image_base64}`}
               alt={frame.title || "Remote browser"}
               onClick={handleImageClick}
-              className="block w-full cursor-crosshair select-none"
+              className="block h-full w-full cursor-pointer select-none object-fill"
               draggable={false}
             />
             {ripple && (
@@ -211,11 +240,11 @@ export function BrowserPane({
                 style={{ left: `${ripple.x}%`, top: `${ripple.y}%` }}
               />
             )}
-          </div>
+          </>
         ) : (
-          <div className="max-w-sm text-center text-xs text-zinc-400">
+          <div className="flex h-full w-full items-center justify-center p-6 text-center text-xs text-zinc-500">
             {err ? (
-              <span className="text-red-400">{err}</span>
+              <span className="text-red-600">{err}</span>
             ) : (
               <span>Starting headless Chromium in this bot&apos;s sandbox...</span>
             )}
@@ -223,20 +252,20 @@ export function BrowserPane({
         )}
       </div>
 
-      <form onSubmit={handleSendText} className="flex items-center gap-1.5 border-t border-zinc-200 bg-white p-2.5">
+      <form onSubmit={handleSendText} className="flex shrink-0 items-center gap-1.5 border-t border-zinc-200 bg-white p-2">
         <Input
           value={typeInput}
           onChange={(e) => setTypeInput(e.target.value)}
           placeholder="Type into focused element and press Enter..."
-          className="h-8 text-xs"
+          className="h-8 min-w-0 flex-1 text-xs"
         />
-        <Button type="submit" size="sm" variant="outline" disabled={busy}>
+        <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={busy}>
           <CornerDownLeft className="h-3.5 w-3.5" />
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void sendKey("Tab")}>
+        <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={() => void sendKey("Tab")}>
           Tab
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void sendKey("Backspace")}>
+        <Button type="button" size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={() => void sendKey("Backspace")}>
           Del
         </Button>
       </form>

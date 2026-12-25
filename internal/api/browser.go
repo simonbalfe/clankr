@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -12,7 +13,9 @@ func (s *Server) handleBrowserFrame(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("browser provider is not configured"))
 		return
 	}
-	frame, err := s.Sup.Browser.Screenshot(r.Context(), r.PathValue("id"))
+	vw, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	vh, _ := strconv.Atoi(r.URL.Query().Get("h"))
+	frame, err := s.Sup.Browser.Screenshot(r.Context(), r.PathValue("id"), vw, vh)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -26,7 +29,9 @@ func (s *Server) handleBrowserNavigate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		URL string `json:"url"`
+		URL    string `json:"url"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -44,7 +49,7 @@ func (s *Server) handleBrowserNavigate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	frame, err := s.Sup.Browser.Screenshot(r.Context(), r.PathValue("id"))
+	frame, err := s.Sup.Browser.Screenshot(r.Context(), r.PathValue("id"), in.Width, in.Height)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -58,14 +63,16 @@ func (s *Server) handleBrowserClick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		X int `json:"x"`
-		Y int `json:"y"`
+		X      int `json:"x"`
+		Y      int `json:"y"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	frame, err := s.Sup.Browser.MouseClick(r.Context(), r.PathValue("id"), in.X, in.Y)
+	frame, err := s.Sup.Browser.MouseClick(r.Context(), r.PathValue("id"), in.X, in.Y, in.Width, in.Height)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -79,14 +86,16 @@ func (s *Server) handleBrowserInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text string `json:"text"`
-		Key  string `json:"key"`
+		Text   string `json:"text"`
+		Key    string `json:"key"`
+		Width  int    `json:"width"`
+		Height int    `json:"height"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	frame, err := s.Sup.Browser.KeyInput(r.Context(), r.PathValue("id"), in.Text, in.Key)
+	frame, err := s.Sup.Browser.KeyInput(r.Context(), r.PathValue("id"), in.Text, in.Key, in.Width, in.Height)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -101,12 +110,14 @@ func (s *Server) handleBrowserScroll(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		DeltaY int `json:"delta_y"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	frame, err := s.Sup.Browser.Scroll(r.Context(), r.PathValue("id"), in.DeltaY)
+	frame, err := s.Sup.Browser.Scroll(r.Context(), r.PathValue("id"), in.DeltaY, in.Width, in.Height)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return

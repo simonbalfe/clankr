@@ -49,10 +49,10 @@ type Provider interface {
 	Click(ctx context.Context, botID, selector string) (PageSummary, error)
 	Type(ctx context.Context, botID, selector, text string, submit bool) (PageSummary, error)
 	Eval(ctx context.Context, botID, expression string) (string, error)
-	Screenshot(ctx context.Context, botID string) (Frame, error)
-	MouseClick(ctx context.Context, botID string, x, y int) (Frame, error)
-	KeyInput(ctx context.Context, botID, text, key string) (Frame, error)
-	Scroll(ctx context.Context, botID string, deltaY int) (Frame, error)
+	Screenshot(ctx context.Context, botID string, width, height int) (Frame, error)
+	MouseClick(ctx context.Context, botID string, x, y, width, height int) (Frame, error)
+	KeyInput(ctx context.Context, botID, text, key string, width, height int) (Frame, error)
+	Scroll(ctx context.Context, botID string, deltaY, width, height int) (Frame, error)
 }
 
 func NewDefault(sbx sandbox.Provider) Provider {
@@ -85,6 +85,8 @@ const mouseX = Number(process.env.CLANKR_X || "0");
 const mouseY = Number(process.env.CLANKR_Y || "0");
 const keyName = process.env.CLANKR_KEY || "";
 const deltaY = Number(process.env.CLANKR_DELTA_Y || "0");
+const vpWidth = Math.max(320, Math.min(2560, Number(process.env.CLANKR_W || "1280")));
+const vpHeight = Math.max(320, Math.min(2000, Number(process.env.CLANKR_H || "800")));
 const cdpBase = process.env.CLANKR_CDP_BASE || "http://127.0.0.1:9222";
 
 async function getWsUrl() {
@@ -166,21 +168,21 @@ async function run() {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
+    width: vpWidth,
+    height: vpHeight,
     deviceScaleFactor: 1,
     mobile: false,
   });
 
   const captureFrame = async () => {
     const meta = await evalJS("({ url: location.href, title: document.title || '' })");
-    const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 55 });
+    const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 65 });
     return {
       image_base64: shot.data,
       url: (meta && meta.url) || "",
       title: (meta && meta.title) || "",
-      width: 1280,
-      height: 800,
+      width: vpWidth,
+      height: vpHeight,
     };
   };
 
@@ -212,7 +214,7 @@ async function run() {
     await sleep(350);
     console.log(JSON.stringify(await captureFrame()));
   } else if (action === "scroll") {
-    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 640, y: 400, deltaX: 0, deltaY });
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: Math.round(vpWidth / 2), y: Math.round(vpHeight / 2), deltaX: 0, deltaY });
     await sleep(250);
     console.log(JSON.stringify(await captureFrame()));
   } else if (action === "click") {
@@ -364,8 +366,29 @@ func (b *SandboxBrowser) Eval(ctx context.Context, botID, expression string) (st
 	return b.runAction(ctx, botID, map[string]string{"CLANKR_ACTION": "eval", "CLANKR_EXPR": expression})
 }
 
-func (b *SandboxBrowser) Screenshot(ctx context.Context, botID string) (Frame, error) {
-	raw, err := b.runAction(ctx, botID, map[string]string{"CLANKR_ACTION": "screenshot"})
+func clampVP(w, h int) (int, int) {
+	if w < 320 {
+		w = 1280
+	}
+	if h < 320 {
+		h = 800
+	}
+	if w > 2560 {
+		w = 2560
+	}
+	if h > 2000 {
+		h = 2000
+	}
+	return w, h
+}
+
+func (b *SandboxBrowser) Screenshot(ctx context.Context, botID string, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
+	raw, err := b.runAction(ctx, botID, map[string]string{
+		"CLANKR_ACTION": "screenshot",
+		"CLANKR_W":      fmt.Sprintf("%d", w),
+		"CLANKR_H":      fmt.Sprintf("%d", h),
+	})
 	if err != nil {
 		return Frame{}, err
 	}
@@ -373,11 +396,14 @@ func (b *SandboxBrowser) Screenshot(ctx context.Context, botID string) (Frame, e
 	return out, json.Unmarshal([]byte(raw), &out)
 }
 
-func (b *SandboxBrowser) MouseClick(ctx context.Context, botID string, x, y int) (Frame, error) {
+func (b *SandboxBrowser) MouseClick(ctx context.Context, botID string, x, y, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
 	raw, err := b.runAction(ctx, botID, map[string]string{
 		"CLANKR_ACTION": "mouse_click",
 		"CLANKR_X":      fmt.Sprintf("%d", x),
 		"CLANKR_Y":      fmt.Sprintf("%d", y),
+		"CLANKR_W":      fmt.Sprintf("%d", w),
+		"CLANKR_H":      fmt.Sprintf("%d", h),
 	})
 	if err != nil {
 		return Frame{}, err
@@ -386,11 +412,14 @@ func (b *SandboxBrowser) MouseClick(ctx context.Context, botID string, x, y int)
 	return out, json.Unmarshal([]byte(raw), &out)
 }
 
-func (b *SandboxBrowser) KeyInput(ctx context.Context, botID, text, key string) (Frame, error) {
+func (b *SandboxBrowser) KeyInput(ctx context.Context, botID, text, key string, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
 	raw, err := b.runAction(ctx, botID, map[string]string{
 		"CLANKR_ACTION": "key_input",
 		"CLANKR_TEXT":   text,
 		"CLANKR_KEY":    key,
+		"CLANKR_W":      fmt.Sprintf("%d", w),
+		"CLANKR_H":      fmt.Sprintf("%d", h),
 	})
 	if err != nil {
 		return Frame{}, err
@@ -399,10 +428,13 @@ func (b *SandboxBrowser) KeyInput(ctx context.Context, botID, text, key string) 
 	return out, json.Unmarshal([]byte(raw), &out)
 }
 
-func (b *SandboxBrowser) Scroll(ctx context.Context, botID string, deltaY int) (Frame, error) {
+func (b *SandboxBrowser) Scroll(ctx context.Context, botID string, deltaY, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
 	raw, err := b.runAction(ctx, botID, map[string]string{
 		"CLANKR_ACTION":  "scroll",
 		"CLANKR_DELTA_Y": fmt.Sprintf("%d", deltaY),
+		"CLANKR_W":       fmt.Sprintf("%d", w),
+		"CLANKR_H":       fmt.Sprintf("%d", h),
 	})
 	if err != nil {
 		return Frame{}, err
@@ -675,9 +707,11 @@ func (r *RemoteCDPBrowser) Eval(ctx context.Context, _, expression string) (stri
 	return string(b), nil
 }
 
-func (r *RemoteCDPBrowser) Screenshot(ctx context.Context, _ string) (Frame, error) {
+func (r *RemoteCDPBrowser) Screenshot(ctx context.Context, _ string, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
+	_, _ = r.callCDP(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})
 	meta, _ := r.Snapshot(ctx, "")
-	raw, err := r.callCDP(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 72})
+	raw, err := r.callCDP(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 65})
 	if err != nil {
 		return Frame{}, err
 	}
@@ -687,17 +721,17 @@ func (r *RemoteCDPBrowser) Screenshot(ctx context.Context, _ string) (Frame, err
 	if err := json.Unmarshal(raw, &shot); err != nil {
 		return Frame{}, err
 	}
-	return Frame{ImageBase64: shot.Data, URL: meta.URL, Title: meta.Title, Width: 1280, Height: 800}, nil
+	return Frame{ImageBase64: shot.Data, URL: meta.URL, Title: meta.Title, Width: w, Height: h}, nil
 }
 
-func (r *RemoteCDPBrowser) MouseClick(ctx context.Context, botID string, x, y int) (Frame, error) {
+func (r *RemoteCDPBrowser) MouseClick(ctx context.Context, botID string, x, y, width, height int) (Frame, error) {
 	_, _ = r.callCDP(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
 	_, _ = r.callCDP(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
 	time.Sleep(400 * time.Millisecond)
-	return r.Screenshot(ctx, botID)
+	return r.Screenshot(ctx, botID, width, height)
 }
 
-func (r *RemoteCDPBrowser) KeyInput(ctx context.Context, botID, text, key string) (Frame, error) {
+func (r *RemoteCDPBrowser) KeyInput(ctx context.Context, botID, text, key string, width, height int) (Frame, error) {
 	if text != "" {
 		_, _ = r.callCDP(ctx, "Input.insertText", map[string]any{"text": text})
 	}
@@ -706,11 +740,12 @@ func (r *RemoteCDPBrowser) KeyInput(ctx context.Context, botID, text, key string
 		_, _ = r.callCDP(ctx, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key})
 	}
 	time.Sleep(300 * time.Millisecond)
-	return r.Screenshot(ctx, botID)
+	return r.Screenshot(ctx, botID, width, height)
 }
 
-func (r *RemoteCDPBrowser) Scroll(ctx context.Context, botID string, deltaY int) (Frame, error) {
-	_, _ = r.callCDP(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": 640, "y": 400, "deltaX": 0, "deltaY": deltaY})
+func (r *RemoteCDPBrowser) Scroll(ctx context.Context, botID string, deltaY, width, height int) (Frame, error) {
+	w, h := clampVP(width, height)
+	_, _ = r.callCDP(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": w / 2, "y": h / 2, "deltaX": 0, "deltaY": deltaY})
 	time.Sleep(200 * time.Millisecond)
-	return r.Screenshot(ctx, botID)
+	return r.Screenshot(ctx, botID, w, h)
 }
