@@ -79,27 +79,31 @@ function BotTab({ bot }: { bot: Bot }) {
   return (
     <>
       <SectionLabel>Bot Settings</SectionLabel>
-      <form onSubmit={handleSave} className="space-y-2 rounded-md border border-zinc-200 bg-white p-3">
-        <Input placeholder="Bot name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Input placeholder="Role" value={role} onChange={(e) => setRole(e.target.value)} />
+      <form onSubmit={handleSave} className="space-y-3">
+        <div className="space-y-2">
+          <Input placeholder="Bot name" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input placeholder="Role" value={role} onChange={(e) => setRole(e.target.value)} />
+        </div>
         <RepoPicker value={repo} onChange={setRepo} />
-        <Select
-          value={provider}
-          onChange={(e) => {
-            const next = e.target.value;
-            setProvider(next);
-            const first = MODEL_SUGGESTIONS[next]?.[0];
-            if (first) setModel(first);
-          }}
-        >
-          {PROVIDER_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>{p.label}</option>
-          ))}
-        </Select>
-        <ModelPicker provider={provider} value={model} onChange={setModel} searchable />
+        <div className="space-y-2">
+          <Select
+            value={provider}
+            onChange={(e) => {
+              const next = e.target.value;
+              setProvider(next);
+              const first = MODEL_SUGGESTIONS[next]?.[0];
+              if (first) setModel(first);
+            }}
+          >
+            {PROVIDER_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>{p.label}</option>
+            ))}
+          </Select>
+          <ModelPicker provider={provider} value={model} onChange={setModel} searchable />
+        </div>
         <div className="space-y-1.5 pt-1">
           <Button type="submit" className="w-full" disabled={updateBot.isPending}>Save Bot</Button>
-          {saved && <div className="text-center text-xs font-medium text-emerald-600">{saved}</div>}
+          {saved && <div className="text-center text-xs font-medium text-emerald-500">{saved}</div>}
         </div>
       </form>
 

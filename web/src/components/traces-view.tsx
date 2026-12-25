@@ -51,7 +51,7 @@ export function TracesView() {
   const activeSpan = spans.find((x) => x.span_id === selectedSpanId) ?? spans[0] ?? null;
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[260px_1fr_340px] divide-x divide-zinc-200 overflow-hidden">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(200px,240px)_minmax(0,1fr)_minmax(240px,300px)] divide-x divide-zinc-200 overflow-hidden">
       <div className="overflow-y-auto bg-zinc-50/40 p-3">
         <SectionLabel
           right={

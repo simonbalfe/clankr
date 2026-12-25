@@ -169,8 +169,8 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
 
   return (
     <>
-      <main className="flex min-w-0 flex-1 flex-col bg-white">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-4">
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4">
           <div className="flex min-w-0 items-center gap-2.5">
             {bot && <BotMark name={bot.name} active />}
             <div className="min-w-0">
@@ -194,13 +194,13 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
           </div>
 
           {bot && (
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {mode === "chat" && (
-                <div className="inline-flex h-8 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 text-xs">
+                <div className="mr-1 inline-flex h-9 items-center rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs">
                   <button
                     type="button"
                     onClick={() => changeViewMode("chat")}
-                    className={`h-7 rounded-sm px-2.5 font-medium transition-colors cursor-pointer ${
+                    className={`h-8 rounded-md px-3 font-medium transition-colors cursor-pointer ${
                       viewMode === "chat" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
                     }`}
                   >
@@ -209,7 +209,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                   <button
                     type="button"
                     onClick={() => changeViewMode("activity")}
-                    className={`h-7 rounded-sm px-2.5 font-medium transition-colors cursor-pointer ${
+                    className={`h-8 rounded-md px-3 font-medium transition-colors cursor-pointer ${
                       viewMode === "activity" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
                     }`}
                   >
@@ -219,9 +219,10 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               )}
               <Button
                 type="button"
-                variant="outline"
-                size="sm"
+                variant="ghost"
+                size="icon"
                 title="New thread"
+                aria-label="New"
                 onClick={() =>
                   navigate({
                     to: "/bots/$botId",
@@ -230,25 +231,25 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                   })
                 }
               >
-                <SquarePen className="h-3.5 w-3.5" />
-                {!showBrowser && <span>New</span>}
+                <SquarePen className="h-4 w-4" />
               </Button>
               <Button
                 type="button"
-                variant="outline"
-                size="sm"
+                variant="ghost"
+                size="icon"
                 title="Compact context"
+                aria-label="Compact"
                 onClick={handleCompact}
                 disabled={!activeThreadId || compactThread.isPending}
               >
-                <Minimize2 className="h-3.5 w-3.5" />
-                {!showBrowser && <span>Compact</span>}
+                <Minimize2 className="h-4 w-4" />
               </Button>
               <Button
                 type="button"
-                variant={mode === "traces" ? "default" : "outline"}
-                size="sm"
+                variant={mode === "traces" ? "secondary" : "ghost"}
+                size="icon"
                 title="Traces"
+                aria-label="Traces"
                 onClick={() => {
                   if (mode === "traces") {
                     navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread } });
@@ -257,12 +258,11 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                   }
                 }}
               >
-                <Activity className="h-3.5 w-3.5" />
-                {!showBrowser && <span>Traces</span>}
+                <Activity className="h-4 w-4" />
               </Button>
               <Button
                 type="button"
-                variant={showBrowser ? "default" : "outline"}
+                variant={showBrowser ? "secondary" : "outline"}
                 size="sm"
                 title="Browser"
                 onClick={() => {
@@ -281,7 +281,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               </Button>
               <Button
                 type="button"
-                variant={showDetails ? "default" : "outline"}
+                variant={showDetails ? "secondary" : "outline"}
                 size="sm"
                 title="Details"
                 onClick={() => {
@@ -297,7 +297,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                {!showBrowser && <span>Details</span>}
+                <span>Details</span>
               </Button>
             </div>
           )}

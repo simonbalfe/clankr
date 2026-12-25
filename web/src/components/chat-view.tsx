@@ -8,49 +8,12 @@ import { Button } from "./ui/button";
 
 export type ChatViewMode = "chat" | "activity";
 
-type DisplayItem =
-  | { kind: "message"; msg: Message }
-  | { kind: "steps"; id: string; toolNames: string[]; messages: Message[] };
-
-function groupMessagesForChat(messages: Message[]): DisplayItem[] {
-  const out: DisplayItem[] = [];
-  let pendingSteps: Message[] = [];
-  let pendingNames: string[] = [];
-
-  const flush = () => {
-    if (pendingSteps.length === 0) return;
-    out.push({
-      kind: "steps",
-      id: `steps-${pendingSteps[0].id}`,
-      toolNames: pendingNames,
-      messages: pendingSteps,
-    });
-    pendingSteps = [];
-    pendingNames = [];
-  };
-
-  for (const m of messages) {
-    const hasContent = Boolean(m.content && m.content.trim());
-    const hasTools = Boolean(m.tool_calls && m.tool_calls.length > 0);
-    if (m.role === "tool") {
-      pendingSteps.push(m);
-      continue;
-    }
-    if (m.role === "assistant" && hasTools) {
-      for (const tc of m.tool_calls ?? []) {
-        pendingNames.push(tc.function.name);
-      }
-      pendingSteps.push(m);
-      continue;
-    }
-    if (m.role === "assistant" && !hasContent) {
-      continue;
-    }
-    flush();
-    out.push({ kind: "message", msg: m });
-  }
-  flush();
-  return out;
+function filterMessagesForChat(messages: Message[]): Message[] {
+  return messages.filter((m) => {
+    if (m.role === "tool") return false;
+    if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) return false;
+    return Boolean(m.content && m.content.trim());
+  });
 }
 
 export function ChatView({
@@ -82,7 +45,7 @@ export function ChatView({
 
   const messages = data?.messages ?? [];
   const compaction = data?.latest_compaction ?? null;
-  const chatItems = useMemo(() => groupMessagesForChat(messages), [messages]);
+  const chatMessages = useMemo(() => filterMessagesForChat(messages), [messages]);
   const showPending = Boolean(
     pendingMsg && !messages.some((m) => m.role === "user" && m.content === pendingMsg.text)
   );
@@ -151,10 +114,10 @@ export function ChatView({
 
   return (
     <>
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3">
+      <div className="flex-1 overflow-y-auto px-6 py-8">
+        <div className="mx-auto flex max-w-2xl flex-col gap-6">
           {compaction && (
-            <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600">
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 Compacted Summary
               </div>
@@ -163,81 +126,33 @@ export function ChatView({
           )}
 
           {viewMode === "chat"
-            ? chatItems.map((item) => {
-                if (item.kind === "steps") {
-                  const unique = Array.from(new Set(item.toolNames));
-                  const count = item.toolNames.length || item.messages.length;
-                  const summary = unique.slice(0, 3).join(", ") + (unique.length > 3 ? ` +${unique.length - 3}` : "");
-                  return (
-                    <div key={item.id} className="flex w-full justify-start">
-                      <details className="max-w-[85%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500">
-                        <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
-                          {count} {count === 1 ? "step" : "steps"}
-                          {summary ? ` · ${summary}` : ""}
-                        </summary>
-                        <div className="mt-2 space-y-2">
-                          {item.messages.map((sm) => {
-                            if (sm.role === "tool") {
-                              return (
-                                <pre
-                                  key={sm.id}
-                                  className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700"
-                                >
-                                  {sm.content}
-                                </pre>
-                              );
-                            }
-                            return (
-                              <div key={sm.id} className="space-y-1">
-                                {sm.content?.trim() && (
-                                  <div className="text-xs text-zinc-600">{sm.content.trim()}</div>
-                                )}
-                                {sm.tool_calls?.map((tc) => (
-                                  <div key={tc.id} className="rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
-                                    <div className="font-semibold text-zinc-900">{tc.function.name}</div>
-                                    <div className="mt-0.5 break-all text-zinc-500">{tc.function.arguments}</div>
-                                  </div>
-                                ))}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </details>
+            ? chatMessages.map((m) => (
+                <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
+                  {m.role === "user" ? (
+                    <div className="user-bubble max-w-[80%] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed">
+                      <Markdown text={m.content} invert />
                     </div>
-                  );
-                }
-                const m = item.msg;
-                const hasContent = Boolean(m.content && m.content.trim());
-                if (!hasContent) return null;
-                return (
-                  <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
-                    <div
-                      className={cn(
-                        "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                        m.role === "user" && "bg-zinc-900 text-zinc-50",
-                        m.role === "assistant" && "border border-zinc-200 bg-zinc-50 text-zinc-900"
-                      )}
-                    >
+                  ) : (
+                    <div className="w-full text-[14.5px] leading-7 text-zinc-900">
                       <Markdown
                         text={m.content}
-                        invert={m.role === "user"}
                         activeArtifactHtml={activeArtifactHtml}
-                        onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
+                        onOpenArtifact={onToggleArtifact}
                       />
                     </div>
-                  </div>
-                );
-              })
+                  )}
+                </div>
+              ))
             : messages.map((m) => {
                 if (m.role === "tool") {
                   const preview = m.content.length > 90 ? `${m.content.slice(0, 90).replace(/\s+/g, " ")}...` : m.content;
                   return (
                     <div key={m.id} className="flex w-full justify-start">
-                      <details className="max-w-[85%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500" open>
+                      <details className="w-full rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-xs text-zinc-500" open>
                         <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
                           Tool output ({m.content.length.toLocaleString()} chars) &middot; {preview}
                         </summary>
-                        <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                        <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2.5 font-mono text-[11px] text-zinc-700">
                           {m.content}
                         </pre>
                       </details>
@@ -248,48 +163,46 @@ export function ChatView({
                 const hasToolCalls = Boolean(m.tool_calls && m.tool_calls.length > 0);
                 return (
                   <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
-                    <div
-                      className={cn(
-                        "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                        m.role === "user" && "bg-zinc-900 text-zinc-50",
-                        m.role === "assistant" && hasContent && "border border-zinc-200 bg-zinc-50 text-zinc-900",
-                        m.role === "assistant" && !hasContent && "p-0"
-                      )}
-                    >
-                      {hasContent && (
-                        <Markdown
-                          text={m.content}
-                          invert={m.role === "user"}
-                          activeArtifactHtml={activeArtifactHtml}
-                          onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
-                        />
-                      )}
-                      {hasToolCalls && (
-                        <div className={cn("space-y-1", hasContent && "mt-2")}>
-                          {m.tool_calls!.map((tc) => (
-                            <details
-                              key={tc.id}
-                              className="rounded-md border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-500"
-                              open
-                            >
-                              <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-600 hover:text-zinc-900">
-                                Ran {tc.function.name}
-                              </summary>
-                              <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
-                                {tc.function.arguments}
-                              </pre>
-                            </details>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    {m.role === "user" ? (
+                      <div className="user-bubble max-w-[80%] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed">
+                        <Markdown text={m.content} invert />
+                      </div>
+                    ) : (
+                      <div className="w-full space-y-2 text-[14px] leading-relaxed text-zinc-900">
+                        {hasContent && (
+                          <Markdown
+                            text={m.content}
+                            activeArtifactHtml={activeArtifactHtml}
+                            onOpenArtifact={onToggleArtifact}
+                          />
+                        )}
+                        {hasToolCalls && (
+                          <div className="space-y-1.5">
+                            {m.tool_calls!.map((tc) => (
+                              <details
+                                key={tc.id}
+                                className="rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500"
+                                open
+                              >
+                                <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-600 hover:text-zinc-900">
+                                  Ran {tc.function.name}
+                                </summary>
+                                <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                                  {tc.function.arguments}
+                                </pre>
+                              </details>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
 
           {showPending && pendingMsg && (
             <div className="flex w-full justify-end">
-              <div className="max-w-[80%] rounded-lg bg-zinc-900 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-zinc-50 opacity-90">
+              <div className="user-bubble max-w-[80%] rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed opacity-90">
                 <Markdown text={pendingMsg.text} invert />
               </div>
             </div>
@@ -297,7 +210,7 @@ export function ChatView({
 
           {thinkingLabel && (
             <div className="flex justify-start">
-              <div className="inline-flex items-center gap-2.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-600">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1.5 text-xs text-zinc-600">
                 <span className="flex items-center gap-1">
                   <span className="thinking-dot" />
                   <span className="thinking-dot" />
@@ -309,30 +222,30 @@ export function ChatView({
           )}
 
           {!isLoading && messages.length === 0 && !showPending && !thinkingLabel && (
-            <div className="py-20 text-center">
-              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 font-mono text-xs font-semibold uppercase text-zinc-700">
+            <div className="py-24 text-center">
+              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 font-mono text-xs font-semibold uppercase text-zinc-700">
                 {bot.name.slice(0, 2)}
               </div>
-              <div className="text-sm font-medium text-zinc-900">{bot.name}</div>
-              <div className="mt-1 text-xs text-zinc-500">Send a message to start a durable thread.</div>
+              <div className="text-base font-medium text-zinc-900">{bot.name}</div>
+              <div className="mt-1 text-xs text-zinc-500">{bot.role || "Send a message to start a durable thread."}</div>
             </div>
           )}
           <div ref={bottomRef} />
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-zinc-200 bg-white px-6 py-3">
-        <div className="mx-auto max-w-3xl">
-          {sendErr && <div className="mb-1.5 text-xs font-medium text-red-600">{sendErr}</div>}
+      <div className="shrink-0 bg-white px-6 pb-5 pt-2">
+        <div className="mx-auto max-w-2xl">
+          {sendErr && <div className="mb-1.5 text-xs font-medium text-red-500">{sendErr}</div>}
           <form
             onSubmit={handleSubmit}
-            className="flex items-end gap-2 rounded-lg border border-zinc-200 bg-white p-1.5 shadow-2xs focus-within:border-zinc-400"
+            className="flex items-end gap-2 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 shadow-xs focus-within:border-zinc-400"
           >
             <textarea
               ref={textareaRef}
               rows={1}
-              className="max-h-40 min-h-[36px] flex-1 resize-none bg-transparent px-2.5 py-2 text-sm leading-5 text-zinc-950 placeholder:text-zinc-400 focus:outline-none disabled:opacity-50"
-              placeholder={`Message ${bot.name}... (Shift+Enter for newline)`}
+              className="max-h-40 min-h-[38px] flex-1 resize-none border-0 !bg-transparent px-2.5 py-2 text-sm leading-5 text-zinc-950 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
+              placeholder={`Message ${bot.name}...`}
               value={prompt}
               onChange={(e) => {
                 setPrompt(e.target.value);
@@ -340,7 +253,7 @@ export function ChatView({
               }}
               onKeyDown={handleKeyDown}
             />
-            <Button type="submit" size="icon" disabled={!prompt.trim() || sendRun.isPending} aria-label="Send">
+            <Button type="submit" size="icon" className="h-9 w-9 rounded-xl" disabled={!prompt.trim() || sendRun.isPending} aria-label="Send">
               <ArrowUp className="h-4 w-4" />
             </Button>
           </form>

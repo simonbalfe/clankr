@@ -16,20 +16,30 @@ export function ResizableRightPane({
   className?: string;
   children: React.ReactNode;
 }) {
+  const clamp = (val: number) => {
+    const maxW = Math.max(minWidth, Math.min(Math.floor(window.innerWidth * maxWidthRatio), window.innerWidth - 520));
+    return Math.max(minWidth, Math.min(maxW, val));
+  };
+
   const [width, setWidth] = useState(() => {
     const raw = localStorage.getItem(`clankr-pane-${storageKey}`);
     const parsed = raw ? Number(raw) : NaN;
-    return Number.isFinite(parsed) && parsed >= minWidth ? parsed : defaultWidth;
+    return clamp(Number.isFinite(parsed) && parsed >= minWidth ? parsed : defaultWidth);
   });
   const [dragging, setDragging] = useState(false);
   const draggingRef = useRef(false);
 
   useEffect(() => {
+    const onResize = () => setWidth((w) => clamp(w));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [minWidth, maxWidthRatio]);
+
+  useEffect(() => {
     if (!dragging) return;
     const onMove = (e: MouseEvent) => {
       if (!draggingRef.current) return;
-      const maxW = Math.max(minWidth, Math.floor(window.innerWidth * maxWidthRatio));
-      const next = Math.max(minWidth, Math.min(maxW, window.innerWidth - e.clientX));
+      const next = clamp(window.innerWidth - e.clientX);
       setWidth(next);
       localStorage.setItem(`clankr-pane-${storageKey}`, String(next));
     };

@@ -146,21 +146,22 @@ export function RoomView({ room }: { room: Room }) {
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3">
+      <div className="flex-1 overflow-y-auto px-6 py-8">
+        <div className="mx-auto flex max-w-2xl flex-col gap-6">
           {messages.map((m) => {
             const isUser = m.sender_kind === "user";
             return (
-              <div key={m.id} className={cn("flex w-full gap-2.5", isUser ? "justify-end" : "justify-start")}>
+              <div key={m.id} className={cn("flex w-full gap-3", isUser ? "justify-end" : "justify-start")}>
                 {!isUser && <BotMark name={m.sender_name} />}
-                <div className={cn("max-w-[78%]", isUser ? "items-end" : "items-start")}>
+                <div className={cn(isUser ? "max-w-[80%]" : "min-w-0 flex-1")}>
                   {!isUser && (
-                    <div className="mb-1 text-[11px] font-semibold text-zinc-600">{m.sender_name}</div>
+                    <div className="mb-1 text-xs font-semibold text-zinc-500">{m.sender_name}</div>
                   )}
                   <div
                     className={cn(
-                      "rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                      isUser ? "bg-zinc-900 text-zinc-50" : "border border-zinc-200 bg-zinc-50 text-zinc-900"
+                      isUser
+                        ? "user-bubble rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed"
+                        : "text-[14.5px] leading-7 text-zinc-900"
                     )}
                   >
                     <Markdown

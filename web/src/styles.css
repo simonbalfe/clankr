@@ -21,25 +21,39 @@
   html.dark,
   html.dark body,
   html.dark #root {
-    background-color: #09090b;
-    color: #fafafa;
+    background-color: #0c0c0e;
+    color: #f4f4f5;
     color-scheme: dark;
   }
 }
 
+.user-bubble {
+  background-color: #18181b;
+  color: #fafafa;
+}
+
+html.dark .user-bubble {
+  background-color: #27272a !important;
+  color: #fafafa !important;
+}
+
 html.dark .bg-white {
-  background-color: #09090b !important;
+  background-color: #0c0c0e !important;
 }
 
 html.dark .bg-zinc-50,
+html.dark .bg-zinc-50\/40,
+html.dark .bg-zinc-50\/50,
+html.dark .bg-zinc-50\/60,
 html.dark .bg-zinc-50\/70,
-html.dark .bg-zinc-50\/50 {
-  background-color: #111114 !important;
+html.dark .bg-zinc-50\/80 {
+  background-color: #121215 !important;
 }
 
 html.dark .bg-zinc-100,
+html.dark .bg-zinc-100\/50,
 html.dark .bg-zinc-100\/80 {
-  background-color: #18181b !important;
+  background-color: #1b1b1f !important;
 }
 
 html.dark .bg-zinc-200,
@@ -48,27 +62,28 @@ html.dark .bg-zinc-200\/80 {
 }
 
 html.dark .bg-zinc-900 {
-  background-color: #fafafa !important;
-  color: #09090b !important;
+  background-color: #27272a !important;
+  color: #fafafa !important;
 }
 
 html.dark .bg-zinc-900 .text-white,
 html.dark .bg-zinc-900.text-white {
-  color: #09090b !important;
+  color: #fafafa !important;
 }
 
 html.dark .border-zinc-200,
-html.dark .border-zinc-300 {
-  border-color: #27272a !important;
+html.dark .border-zinc-300,
+html.dark .divide-zinc-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #242429 !important;
 }
 
 html.dark .border-zinc-900 {
-  border-color: #fafafa !important;
+  border-color: #3f3f46 !important;
 }
 
 html.dark .text-zinc-950,
 html.dark .text-zinc-900 {
-  color: #fafafa !important;
+  color: #f4f4f5 !important;
 }
 
 html.dark .text-zinc-800,
@@ -81,41 +96,42 @@ html.dark .text-zinc-600 {
 }
 
 html.dark .text-zinc-500 {
-  color: #a1a1aa !important;
+  color: #8b8b94 !important;
 }
 
 html.dark .hover\:bg-zinc-100:hover,
 html.dark .hover\:bg-zinc-50:hover {
-  background-color: #18181b !important;
+  background-color: #1b1b1f !important;
 }
 
 html.dark .hover\:bg-zinc-800:hover {
-  background-color: #e4e4e7 !important;
+  background-color: #3f3f46 !important;
 }
 
-html.dark .hover\:text-zinc-900:hover {
+html.dark .hover\:text-zinc-900:hover,
+html.dark .hover\:text-zinc-950:hover {
   color: #fafafa !important;
 }
 
 html.dark .md code {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.09);
 }
 
 html.dark .md-invert code {
-  background-color: rgba(9, 9, 11, 0.14);
+  background-color: rgba(255, 255, 255, 0.14);
 }
 
 html.dark .md pre {
-  background-color: #18181b;
-  border: 1px solid #27272a;
+  background-color: #141418;
+  border: 1px solid #242429;
 }
 
 html.dark input,
 html.dark select,
 html.dark textarea {
-  background-color: #111114 !important;
-  color: #fafafa !important;
-  border-color: #27272a !important;
+  background-color: #141418 !important;
+  color: #f4f4f5 !important;
+  border-color: #26262c !important;
 }
 
 html.dark input::placeholder,
