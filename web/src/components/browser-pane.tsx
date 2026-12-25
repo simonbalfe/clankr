@@ -162,17 +162,17 @@ export function BrowserPane({
   }
 
   return (
-    <aside className="flex w-[48%] min-w-[420px] max-w-[780px] shrink-0 flex-col border-l border-zinc-200 bg-zinc-50">
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3">
+    <aside className="flex w-[44%] min-w-[360px] max-w-[760px] shrink-0 flex-col overflow-hidden border-l border-zinc-200 bg-zinc-50">
+      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5">
         <Globe className="h-4 w-4 shrink-0 text-zinc-500" />
         <form onSubmit={handleNavigate} className="flex min-w-0 flex-1 items-center gap-1.5">
           <Input
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="https://example.com"
-            className="h-8 font-mono text-xs"
+            className="h-8 min-w-0 flex-1 font-mono text-xs"
           />
-          <Button type="submit" size="sm" variant="outline" disabled={busy}>
+          <Button type="submit" size="sm" variant="outline" className="shrink-0" disabled={busy}>
             Go
           </Button>
         </form>
@@ -180,12 +180,13 @@ export function BrowserPane({
           type="button"
           size="icon"
           variant={live ? "default" : "outline"}
+          className="shrink-0"
           title={live ? "Pause live stream" : "Resume live stream"}
           onClick={() => setLive((v) => !v)}
         >
           <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
         </Button>
-        <Button type="button" size="icon" variant="ghost" title="Close Browser" onClick={onClose}>
+        <Button type="button" size="icon" variant="ghost" className="shrink-0" title="Close Browser" onClick={onClose}>
           <X className="h-4 w-4" />
         </Button>
       </div>

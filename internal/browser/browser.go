@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/simonbalfe/clankr/internal/sandbox"
@@ -66,6 +67,7 @@ func NewDefault(sbx sandbox.Provider) Provider {
 
 type SandboxBrowser struct {
 	Sandbox sandbox.Provider
+	mu      sync.Mutex
 }
 
 func NewSandboxBrowser(sbx sandbox.Provider) *SandboxBrowser {
@@ -244,6 +246,8 @@ func shellQuote(s string) string {
 }
 
 func (b *SandboxBrowser) ensureBrowser(ctx context.Context, botID string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	check, err := b.Sandbox.Exec(ctx, botID, "", "curl -sf http://127.0.0.1:9222/json/version >/dev/null 2>&1 && echo READY || echo DOWN", 10*time.Second)
 	if err != nil {
 		return err
