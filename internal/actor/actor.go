@@ -263,6 +263,117 @@ func (s *Supervisor) registerBuiltinTools() {
 		},
 	})
 	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_list_repos",
+		Description: "List Cloudflare Artifacts git repositories in a namespace (e.g. 'templates', 'playground', 'flarebot').",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"namespace": map[string]any{"type": "string"},
+			},
+			"required": []string{"namespace"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+			var args struct {
+				Namespace string `json:"namespace"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			repos, err := sandbox.NewArtifacts("").ListRepos(ctx, args.Namespace)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(repos)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_clone_repo",
+		Description: "Clone a Cloudflare Artifacts repo (e.g. 'playground/my-repo' or 'templates/simple-boilerplate') or public git URL into this bot's isolated sandbox with a short-lived repo-scoped token so you can edit, commit, and push without seeing host credentials.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"repo":  map[string]any{"type": "string", "description": "Cloudflare Artifacts 'namespace/repo' or public https:// git URL"},
+				"dir":   map[string]any{"type": "string", "description": "Optional target directory name inside /root"},
+				"scope": map[string]any{"type": "string", "description": "'write' (default) or 'read'"},
+			},
+			"required": []string{"repo"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Repo  string `json:"repo"`
+				Dir   string `json:"dir"`
+				Scope string `json:"scope"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(args.Repo) == "" {
+				return "", fmt.Errorf("repo is required")
+			}
+			var remoteURL, token, defaultDir string
+			if ns, repoName, ok := sandbox.ParseArtifactsRef(args.Repo); ok {
+				ac := sandbox.NewArtifacts("")
+				tok, err := ac.IssueToken(ctx, ns, repoName, args.Scope, 1800)
+				if err != nil {
+					return "", err
+				}
+				remoteURL = ac.RemoteURL(ns, repoName)
+				token = tok.Plaintext
+				defaultDir = repoName
+			} else {
+				remoteURL = strings.TrimSpace(args.Repo)
+				parts := strings.Split(strings.TrimSuffix(strings.TrimRight(remoteURL, "/"), ".git"), "/")
+				defaultDir = parts[len(parts)-1]
+			}
+			dirName := strings.TrimSpace(args.Dir)
+			if dirName == "" {
+				dirName = defaultDir
+			}
+			dirName = strings.TrimPrefix(filepath.Clean("/"+dirName), "/")
+			if dirName == "" || dirName == "." {
+				dirName = "repo"
+			}
+			botName := strings.ReplaceAll(api.Bot.Name, "'", "")
+			var cloneCmd string
+			if token != "" {
+				cloneCmd = fmt.Sprintf(
+					"rm -rf '/root/%s' && git -c 'http.extraHeader=Authorization: Bearer %s' clone '%s' '/root/%s' && cd '/root/%s' && git config --local http.extraHeader 'Authorization: Bearer %s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
+					dirName, token, remoteURL, dirName, dirName, token, botName,
+				)
+			} else {
+				cloneCmd = fmt.Sprintf(
+					"rm -rf '/root/%s' && git clone '%s' '/root/%s' && cd '/root/%s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
+					dirName, remoteURL, dirName, dirName, botName,
+				)
+			}
+			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, cloneCmd, 60*time.Second)
+			redact := func(v string) string {
+				if token != "" {
+					return strings.ReplaceAll(v, token, "[REDACTED]")
+				}
+				return v
+			}
+			if err != nil {
+				return "", fmt.Errorf("%s", redact(err.Error()))
+			}
+			if res.ExitCode != 0 {
+				return "", fmt.Errorf("git clone failed (%d): %s", res.ExitCode, redact(strings.TrimSpace(res.Stderr+"\n"+res.Stdout)))
+			}
+			out, _ := json.Marshal(map[string]any{
+				"path":   "/root/" + dirName,
+				"remote": remoteURL,
+				"output": redact(strings.TrimSpace(res.Stdout)),
+			})
+			return string(out), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
 		Name:        "list_bots",
 		Description: "List all other bots in clankr with their name, role, provider, and model so you can collaborate or message them.",
 		Parameters: map[string]any{
