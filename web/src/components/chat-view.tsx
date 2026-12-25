@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
-import { useSendRun, useThreadMessages } from "../api/queries";
+import { useBotRuns, useSendRun, useThreadMessages } from "../api/queries";
 import type { Bot, Message } from "../api/types";
 import { cn } from "../lib/utils";
 import { Markdown } from "./shared";
@@ -41,11 +41,16 @@ export function ChatView({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const { data, isLoading } = useThreadMessages(bot.id, threadId);
+  const { data: runs = [] } = useBotRuns(bot.id);
   const sendRun = useSendRun(bot.id);
 
   const messages = data?.messages ?? [];
   const compaction = data?.latest_compaction ?? null;
   const chatMessages = useMemo(() => filterMessagesForChat(messages), [messages]);
+  const latestThreadRun = useMemo(
+    () => runs.find((r) => r.thread_id === threadId) ?? null,
+    [runs, threadId]
+  );
   const showPending = Boolean(
     pendingMsg && !messages.some((m) => m.role === "user" && m.content === pendingMsg.text)
   );
@@ -218,6 +223,12 @@ export function ChatView({
                 </span>
                 <span>{thinkingLabel}</span>
               </div>
+            </div>
+          )}
+
+          {!thinkingLabel && latestThreadRun?.status === "failed" && latestThreadRun.error && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
+              Run failed: {latestThreadRun.error}
             </div>
           )}
 

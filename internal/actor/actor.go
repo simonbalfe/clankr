@@ -307,6 +307,34 @@ func (s *Supervisor) registerBuiltinTools() {
 		},
 	})
 	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_create_repo",
+		Description: "Create a new Cloudflare Artifacts git repository in a namespace (e.g. namespace='playground', name='my-app'). Follow with sandbox_clone_repo to clone and push to it.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"namespace": map[string]any{"type": "string", "description": "Artifacts namespace (e.g. 'playground')"},
+				"name":      map[string]any{"type": "string", "description": "New repository name"},
+			},
+			"required": []string{"namespace", "name"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+			var args struct {
+				Namespace string `json:"namespace"`
+				Name      string `json:"name"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			repo, err := sandbox.NewArtifacts("").CreateRepo(ctx, args.Namespace, args.Name)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(repo)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_clone_repo",
 		Description: "Clone a Cloudflare Artifacts repo (e.g. 'playground/my-repo' or 'templates/simple-boilerplate') or public git URL into this bot's isolated sandbox with a short-lived repo-scoped token so you can edit, commit, and push without seeing host credentials.",
 		Parameters: map[string]any{
