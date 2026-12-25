@@ -145,6 +145,23 @@ export type CronJob = {
   created_at: number;
 };
 
+export type Room = {
+  id: string;
+  name: string;
+  member_ids: string[];
+  created_at: number;
+};
+
+export type RoomMessage = {
+  id: number;
+  room_id: string;
+  sender_kind: string;
+  sender_id: string;
+  sender_name: string;
+  content: string;
+  created_at: number;
+};
+
 export type DetailsTab = "bot" | "auth" | "tools" | "triggers" | "runs";
 
 export const EXECUTOR_PRESETS = ["pi-acp", "agy acp", "gemini --acp"] as const;

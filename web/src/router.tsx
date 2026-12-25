@@ -16,10 +16,12 @@ import {
   useBots,
   useBotThreads,
   useCompactThread,
+  useRooms,
 } from "./api/queries";
 import type { DetailsTab } from "./api/types";
 import { ChatView } from "./components/chat-view";
 import { DetailsDrawer } from "./components/details-drawer";
+import { RoomView } from "./components/room-view";
 import { BotMark } from "./components/shared";
 import { Sidebar } from "./components/sidebar";
 import { TracesView } from "./components/traces-view";
@@ -42,10 +44,14 @@ function parseBotSearch(raw: Record<string, unknown>): BotSearch {
 
 function RootShell() {
   const [showNewBot, setShowNewBot] = useState(false);
-  const botId = useRouterState({
+  const { botId, roomId } = useRouterState({
     select: (s) => {
-      const m = s.location.pathname.match(/^\/bots\/([^/]+)/);
-      return m ? decodeURIComponent(m[1]) : undefined;
+      const bm = s.location.pathname.match(/^\/bots\/([^/]+)/);
+      const rm = s.location.pathname.match(/^\/rooms\/([^/]+)/);
+      return {
+        botId: bm ? decodeURIComponent(bm[1]) : undefined,
+        roomId: rm ? decodeURIComponent(rm[1]) : undefined,
+      };
     },
   });
 
@@ -59,7 +65,7 @@ function RootShell() {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white text-zinc-950">
-      <Sidebar activeBotId={botId} showNewBot={showNewBot} setShowNewBot={setShowNewBot} />
+      <Sidebar activeBotId={botId} activeRoomId={roomId} showNewBot={showNewBot} setShowNewBot={setShowNewBot} />
       <Outlet />
     </div>
   );
@@ -285,6 +291,20 @@ function BotTracesPage() {
   return <BotWorkspace mode="traces" />;
 }
 
+function RoomPage() {
+  const { roomId } = useParams({ strict: false }) as { roomId: string };
+  const { data: rooms = [] } = useRooms();
+  const room = rooms.find((r) => r.id === roomId);
+  if (!room) {
+    return (
+      <main className="flex flex-1 items-center justify-center bg-white text-xs text-zinc-500">
+        Group chat not found.
+      </main>
+    );
+  }
+  return <RoomView room={room} />;
+}
+
 const botChatRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/bots/$botId",
@@ -298,7 +318,13 @@ const botTracesRoute = createRoute({
   component: BotTracesPage,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, botChatRoute, botTracesRoute]);
+const roomRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/rooms/$roomId",
+  component: RoomPage,
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, botChatRoute, botTracesRoute, roomRoute]);
 
 export const router = createRouter({ routeTree });
 

@@ -320,6 +320,26 @@ func (s *Store) migrate() error {
 		task_id TEXT PRIMARY KEY,
 		bot_id TEXT NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS rooms (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS room_members (
+		room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+		bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+		added_at INTEGER NOT NULL,
+		PRIMARY KEY (room_id, bot_id)
+	);
+	CREATE TABLE IF NOT EXISTS room_messages (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+		sender_kind TEXT NOT NULL,
+		sender_id TEXT NOT NULL,
+		sender_name TEXT NOT NULL,
+		content TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS telemetry_spans (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		bot_id TEXT NOT NULL,

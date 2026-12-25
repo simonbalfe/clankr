@@ -112,6 +112,37 @@ func (s *Supervisor) SyncMCPTools(ctx context.Context) int {
 
 func (s *Supervisor) registerBuiltinTools() {
 	s.Tools.Register(tools.Tool{
+		Name:        "list_bots",
+		Description: "List all other bots in clankr with their name, role, provider, and model so you can collaborate or message them.",
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, _ json.RawMessage, api tools.API) (string, error) {
+			bots, err := s.Store.ListBots(ctx)
+			if err != nil {
+				return "", err
+			}
+			type entry struct {
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				Role     string `json:"role"`
+				Provider string `json:"provider"`
+				Model    string `json:"model"`
+			}
+			out := make([]entry, 0, len(bots))
+			for _, b := range bots {
+				if b.ID == api.Bot.ID {
+					continue
+				}
+				out = append(out, entry{ID: b.ID, Name: b.Name, Role: b.Role, Provider: b.Provider, Model: b.Model})
+			}
+			raw, _ := json.Marshal(out)
+			return string(raw), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
 		Name:        "update_memory",
 		Description: "Replace this bot's persistent memory stored in SQLite.",
 		Parameters: map[string]any{
@@ -604,7 +635,8 @@ func (s *Supervisor) executeRun(run store.Run) {
 
 		client := s.ClientForBot(bot)
 		skills, _ := s.Store.ListSkills(s.ctx)
-		sysPrompt := buildSystemPrompt(bot, skills)
+		allBots, _ := s.Store.ListBots(s.ctx)
+		sysPrompt := buildSystemPrompt(bot, skills, allBots)
 		_, compacted, err := compact.Run(s.ctx, s.Store, client, bot, run.ThreadID, false, sysPrompt)
 		if err != nil {
 			finalErr = err
@@ -819,11 +851,23 @@ func (s *Supervisor) runSubagent(parentCtx context.Context, parent store.Bot, ro
 	return res.out, res.err
 }
 
-func buildSystemPrompt(bot store.Bot, skills []store.Skill) string {
+func buildSystemPrompt(bot store.Bot, skills []store.Skill, allBots []store.Bot) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "You are %s.\nRole: %s\n", bot.Name, bot.Role)
 	if bot.Memory != "" {
 		fmt.Fprintf(&sb, "\nPersistent Memory:\n%s\n", bot.Memory)
+	}
+	var peers []store.Bot
+	for _, b := range allBots {
+		if b.ID != bot.ID {
+			peers = append(peers, b)
+		}
+	}
+	if len(peers) > 0 {
+		sb.WriteString("\nOther Bots in clankr (you can collaborate with them via message_bot, spawn_subagent, or @name in group chats):\n")
+		for _, p := range peers {
+			fmt.Fprintf(&sb, "- %s (%s/%s): %s\n", p.Name, p.Provider, p.Model, p.Role)
+		}
 	}
 	if len(skills) > 0 {
 		sb.WriteString("\nAvailable Skills (call load_skill with name to read full instructions):\n")

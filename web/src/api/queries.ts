@@ -11,6 +11,8 @@ import type {
   ModelOption,
   OTelSpan,
   ProviderStatus,
+  Room,
+  RoomMessage,
   Run,
   Skill,
   Thread,
@@ -33,6 +35,8 @@ export const qk = {
   models: (provider: string) => ["models", provider] as const,
   traces: ["traces"] as const,
   trace: (traceId: string) => ["traces", traceId] as const,
+  rooms: ["rooms"] as const,
+  roomMessages: (roomId: string) => ["rooms", roomId, "messages"] as const,
 };
 
 export function useBots() {
@@ -317,6 +321,71 @@ export function useRunCronNow(botId: string) {
       qc.invalidateQueries({ queryKey: qk.crons(botId) });
       qc.invalidateQueries({ queryKey: qk.runs(botId) });
       qc.invalidateQueries({ queryKey: qk.threads(botId) });
+    },
+  });
+}
+
+export function useRooms() {
+  return useQuery({
+    queryKey: qk.rooms,
+    queryFn: () => api<Room[]>("/api/rooms"),
+  });
+}
+
+export function useCreateRoom() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; member_ids: string[] }) =>
+      api<Room>("/api/rooms", { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.rooms }),
+  });
+}
+
+export function useDeleteRoom() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (roomId: string) => api<void>(`/api/rooms/${roomId}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.rooms }),
+  });
+}
+
+export function useAddRoomMember(roomId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (botId: string) =>
+      api<Room>(`/api/rooms/${roomId}/members`, { method: "POST", body: JSON.stringify({ bot_id: botId }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.rooms }),
+  });
+}
+
+export function useRemoveRoomMember(roomId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (botId: string) =>
+      api<Room>(`/api/rooms/${roomId}/members/${botId}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.rooms }),
+  });
+}
+
+export function useRoomMessages(roomId: string) {
+  return useQuery({
+    queryKey: qk.roomMessages(roomId),
+    queryFn: () => api<RoomMessage[]>(`/api/rooms/${roomId}/messages`),
+    enabled: Boolean(roomId),
+    refetchInterval: 1500,
+  });
+}
+
+export function usePostRoomMessage(roomId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (content: string) =>
+      api<RoomMessage>(`/api/rooms/${roomId}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
+    onSuccess: (msg) => {
+      qc.setQueryData<RoomMessage[]>(qk.roomMessages(roomId), (prev = []) =>
+        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]
+      );
+      qc.invalidateQueries({ queryKey: qk.roomMessages(roomId) });
     },
   });
 }

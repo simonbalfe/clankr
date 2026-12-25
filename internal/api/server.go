@@ -63,6 +63,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/crons/{id}", s.handleUpdateCron)
 	mux.HandleFunc("DELETE /api/crons/{id}", s.handleDeleteCron)
 	mux.HandleFunc("POST /api/crons/{id}/run", s.handleRunCronNow)
+	mux.HandleFunc("GET /api/rooms", s.handleListRooms)
+	mux.HandleFunc("POST /api/rooms", s.handleCreateRoom)
+	mux.HandleFunc("DELETE /api/rooms/{id}", s.handleDeleteRoom)
+	mux.HandleFunc("POST /api/rooms/{id}/members", s.handleAddRoomMember)
+	mux.HandleFunc("DELETE /api/rooms/{id}/members/{botId}", s.handleRemoveRoomMember)
+	mux.HandleFunc("GET /api/rooms/{id}/messages", s.handleListRoomMessages)
+	mux.HandleFunc("POST /api/rooms/{id}/messages", s.handlePostRoomMessage)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))
