@@ -5,7 +5,7 @@ import { MODEL_SUGGESTIONS } from "../api/types";
 import { cn } from "../lib/utils";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
-import { WidgetFrame } from "./widget-frame";
+import { WidgetCard } from "./widget-frame";
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -42,11 +42,13 @@ function splitWidgets(text: string): Segment[] {
 export function Markdown({
   text,
   invert,
-  onWidgetAction,
+  activeArtifactHtml,
+  onOpenArtifact,
 }: {
   text: string;
   invert?: boolean;
-  onWidgetAction?: (text: string) => void;
+  activeArtifactHtml?: string;
+  onOpenArtifact?: (html: string, title: string) => void;
 }) {
   const segments = useMemo(() => splitWidgets(text || ""), [text]);
   const hasWidgets = segments.some((s) => s.kind === "widget");
@@ -60,7 +62,12 @@ export function Markdown({
     <div className="space-y-2">
       {segments.map((seg, idx) =>
         seg.kind === "widget" ? (
-          <WidgetFrame key={idx} html={seg.html} onSend={onWidgetAction} />
+          <WidgetCard
+            key={idx}
+            html={seg.html}
+            active={activeArtifactHtml === seg.html}
+            onOpen={onOpenArtifact}
+          />
         ) : (
           <div
             key={idx}

@@ -17,6 +17,7 @@ import {
   useBotThreads,
   useCompactThread,
   useRooms,
+  useSendRun,
 } from "./api/queries";
 import type { DetailsTab } from "./api/types";
 import { ChatView } from "./components/chat-view";
@@ -25,6 +26,7 @@ import { RoomView } from "./components/room-view";
 import { BotMark } from "./components/shared";
 import { Sidebar } from "./components/sidebar";
 import { TracesView } from "./components/traces-view";
+import { ArtifactPane } from "./components/widget-frame";
 import { Button } from "./components/ui/button";
 
 type BotSearch = {
@@ -97,7 +99,13 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   const { data: threads = [] } = useBotThreads(botId);
   const { data: runs } = useBotRuns(botId);
   const compactThread = useCompactThread(botId);
+  const sendRun = useSendRun(botId);
   const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
+  const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
+
+  useEffect(() => {
+    setArtifact(null);
+  }, [botId, search.thread, mode]);
 
   const wasActiveRef = useRef(false);
   const hasActiveRun = Boolean(runs?.some((r) => r.status === "queued" || r.status === "running"));
@@ -209,15 +217,16 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 type="button"
                 variant={showDetails ? "default" : "outline"}
                 size="sm"
-                onClick={() =>
+                onClick={() => {
+                  setArtifact(null);
                   navigate({
                     to: "/bots/$botId",
                     params: { botId },
                     search: showDetails
                       ? { thread: search.thread }
                       : { thread: search.thread, details: true, tab: activeTab },
-                  })
-                }
+                  });
+                }}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span>Details</span>
@@ -244,11 +253,47 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
             }
             thinkingLabel={thinkingLabel}
             setThinkingLabel={setThinkingLabel}
+            activeArtifactHtml={artifact?.html}
+            onToggleArtifact={(html, title) => {
+              if (artifact?.html === html) {
+                setArtifact(null);
+                return;
+              }
+              if (showDetails) {
+                navigate({
+                  to: "/bots/$botId",
+                  params: { botId },
+                  search: { thread: search.thread },
+                  replace: true,
+                });
+              }
+              setArtifact({ html, title });
+            }}
           />
         )}
       </main>
 
-      {bot && showDetails && (
+      {bot && artifact && mode === "chat" && (
+        <ArtifactPane
+          title={artifact.title}
+          html={artifact.html}
+          onClose={() => setArtifact(null)}
+          onSend={async (text) => {
+            setThinkingLabel("Thinking");
+            const run = await sendRun.mutateAsync({ thread_id: activeThreadId, prompt: text });
+            if (run.thread_id && run.thread_id !== activeThreadId) {
+              navigate({
+                to: "/bots/$botId",
+                params: { botId },
+                search: { ...search, thread: run.thread_id },
+                replace: true,
+              });
+            }
+          }}
+        />
+      )}
+
+      {bot && showDetails && !artifact && (
         <DetailsDrawer
           bot={bot}
           tab={activeTab}

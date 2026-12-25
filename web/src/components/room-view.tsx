@@ -14,6 +14,7 @@ import { cn } from "../lib/utils";
 import { BotMark, Markdown } from "./shared";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
+import { ArtifactPane } from "./widget-frame";
 
 export function RoomView({ room }: { room: Room }) {
   const navigate = useNavigate();
@@ -26,8 +27,13 @@ export function RoomView({ room }: { room: Room }) {
 
   const [prompt, setPrompt] = useState("");
   const [addingBotId, setAddingBotId] = useState("");
+  const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setArtifact(null);
+  }, [room.id]);
 
   const members = bots.filter((b) => room.member_ids.includes(b.id));
   const nonMembers = bots.filter((b) => !room.member_ids.includes(b.id));
@@ -58,6 +64,7 @@ export function RoomView({ room }: { room: Room }) {
   }
 
   return (
+    <>
     <main className="flex min-w-0 flex-1 flex-col bg-white">
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-4">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -159,7 +166,13 @@ export function RoomView({ room }: { room: Room }) {
                     <Markdown
                       text={m.content}
                       invert={isUser}
-                      onWidgetAction={!isUser ? (txt) => void postMsg.mutateAsync(txt) : undefined}
+                      activeArtifactHtml={artifact?.html}
+                      onOpenArtifact={
+                        !isUser
+                          ? (html, title) =>
+                              setArtifact((prev) => (prev?.html === html ? null : { html, title }))
+                          : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -209,5 +222,14 @@ export function RoomView({ room }: { room: Room }) {
         </form>
       </div>
     </main>
+    {artifact && (
+      <ArtifactPane
+        title={artifact.title}
+        html={artifact.html}
+        onClose={() => setArtifact(null)}
+        onSend={(txt) => void postMsg.mutateAsync(txt)}
+      />
+    )}
+    </>
   );
 }

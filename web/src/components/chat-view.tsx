@@ -12,12 +12,16 @@ export function ChatView({
   onThreadCreated,
   thinkingLabel,
   setThinkingLabel,
+  activeArtifactHtml,
+  onToggleArtifact,
 }: {
   bot: Bot;
   threadId: string;
   onThreadCreated: (tid: string) => void;
   thinkingLabel: string;
   setThinkingLabel: (label: string) => void;
+  activeArtifactHtml?: string;
+  onToggleArtifact?: (html: string, title: string) => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const [pendingMsg, setPendingMsg] = useState<{ text: string; threadId: string } | null>(null);
@@ -140,7 +144,8 @@ export function ChatView({
                     <Markdown
                       text={m.content}
                       invert={m.role === "user"}
-                      onWidgetAction={m.role === "assistant" ? (txt) => void submitPrompt(txt) : undefined}
+                      activeArtifactHtml={activeArtifactHtml}
+                      onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
                     />
                   )}
                   {hasToolCalls && (
