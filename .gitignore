@@ -3,6 +3,9 @@
 .env.*
 data/
 build/
+desktop/build/
+desktop/dist/
+!desktop/dist/.gitkeep
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

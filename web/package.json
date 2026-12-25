@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "build:desktop": "vite build && rm -rf ../desktop/dist && cp -r dist ../desktop/dist"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

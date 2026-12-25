@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "modernc.org/sqlite"
 )
 
 type ctxKey int
@@ -62,23 +61,24 @@ type Tracer struct {
 }
 
 func Open(path string) (*Tracer, error) {
-	driverName := "sqlite"
-	dsn := path
-	if strings.Contains(path, "vfs=") {
-		driverName = "sqlite3"
-	} else if path != ":memory:" {
+	isVFS := strings.Contains(path, "vfs=")
+	if !isVFS && path != ":memory:" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, err
 		}
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", path)
 	}
-	db, err := sql.Open(driverName, dsn)
+	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if driverName == "sqlite3" {
+	if isVFS {
 		if _, err := db.Exec(`PRAGMA journal_mode=MEMORY;`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	} else {
+		if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;`); err != nil {
 			_ = db.Close()
 			return nil, err
 		}

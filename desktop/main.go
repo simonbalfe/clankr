@@ -15,7 +15,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 )
 
-//go:embed all:web/dist
+//go:embed all:dist
 var embeddedWeb embed.FS
 
 func main() {
@@ -25,20 +25,13 @@ func main() {
 	}
 	defer app.Close()
 
-	distFS, err := fs.Sub(embeddedWeb, "web/dist")
+	distFS, err := fs.Sub(embeddedWeb, "dist")
 	if err != nil {
 		log.Fatal(err)
 	}
-	indexHTML, err := fs.ReadFile(distFS, "index.html")
-	if err != nil {
-		log.Fatal(err)
-	}
+	indexHTML, _ := fs.ReadFile(distFS, "index.html")
 
 	apiHandler := app.Handler("")
-	go func() {
-		addr := "127.0.0.1:" + runtime.EnvOr("PORT", "8787")
-		_ = http.ListenAndServe(addr, app.Handler(runtime.EnvOr("CLANKR_WEB_DIR", "web/dist")))
-	}()
 	assetHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			apiHandler.ServeHTTP(w, r)

@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/ncruces/go-sqlite3/driver"
-	_ "modernc.org/sqlite"
 )
 
 type Bot struct {
@@ -118,20 +116,19 @@ type Store struct {
 }
 
 func Open(path string) (*Store, error) {
-	driverName := "sqlite"
-	dsn := path
-	if strings.Contains(path, "vfs=") {
-		driverName = "sqlite3"
-	} else if path != ":memory:" {
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", path)
-	}
-	db, err := sql.Open(driverName, dsn)
+	isVFS := strings.Contains(path, "vfs=")
+	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if driverName == "sqlite3" {
+	if isVFS {
 		if _, err := db.Exec(`PRAGMA journal_mode=MEMORY; PRAGMA foreign_keys=ON;`); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	} else {
+		if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`); err != nil {
 			_ = db.Close()
 			return nil, err
 		}

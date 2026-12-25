@@ -25,6 +25,7 @@ Open `http://127.0.0.1:8787`.
 ### Native desktop app (Wails)
 
 ```bash
+cd desktop
 wails build
 open build/bin/clankr.app
 ```
