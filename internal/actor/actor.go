@@ -160,7 +160,7 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_read_file",
-		Description: "Read a file from this bot's isolated /workspace directory.",
+		Description: "Read a file from this bot's isolated sandbox (relative path like 'repo/file.py' or absolute '/root/repo/file.py').",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -184,7 +184,7 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_write_file",
-		Description: "Write a file into this bot's isolated /workspace directory.",
+		Description: "Write a file into this bot's isolated sandbox (relative path like 'repo/file.py' or absolute '/root/repo/file.py').",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -213,7 +213,7 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_list_files",
-		Description: "List files in this bot's isolated /workspace directory.",
+		Description: "List files in this bot's isolated sandbox directory.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -882,7 +882,7 @@ func (s *Supervisor) executeRun(run store.Run) {
 		}
 	}()
 
-	for step := 0; step < 12; step++ {
+	for step := 0; step < 40; step++ {
 		if s.ctx.Err() != nil {
 			return
 		}

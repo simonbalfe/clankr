@@ -248,9 +248,17 @@ func quotePOSIX(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
-func (s *SBXProvider) ReadFile(botID, workdir, relPath string) (string, error) {
+func sbxPath(relPath string) string {
 	clean := strings.TrimPrefix(filepath.Clean("/"+strings.TrimSpace(relPath)), "/")
-	res, err := s.Exec(context.Background(), botID, workdir, "cat "+quotePOSIX("/root/"+clean), 15*time.Second)
+	clean = strings.TrimPrefix(clean, "root/")
+	if clean == "root" || clean == "." || clean == "" {
+		return "/root"
+	}
+	return "/root/" + clean
+}
+
+func (s *SBXProvider) ReadFile(botID, workdir, relPath string) (string, error) {
+	res, err := s.Exec(context.Background(), botID, workdir, "cat "+quotePOSIX(sbxPath(relPath)), 15*time.Second)
 	if err != nil {
 		return "", err
 	}
@@ -261,8 +269,7 @@ func (s *SBXProvider) ReadFile(botID, workdir, relPath string) (string, error) {
 }
 
 func (s *SBXProvider) WriteFile(botID, workdir, relPath, content string) error {
-	clean := strings.TrimPrefix(filepath.Clean("/"+strings.TrimSpace(relPath)), "/")
-	full := "/root/" + clean
+	full := sbxPath(relPath)
 	dir := filepath.Dir(full)
 	enc := base64.StdEncoding.EncodeToString([]byte(content))
 	cmd := fmt.Sprintf("mkdir -p %s && printf %%s %s | base64 -d > %s", quotePOSIX(dir), quotePOSIX(enc), quotePOSIX(full))
@@ -277,11 +284,7 @@ func (s *SBXProvider) WriteFile(botID, workdir, relPath, content string) error {
 }
 
 func (s *SBXProvider) ListFiles(botID, workdir, relPath string) ([]string, error) {
-	clean := strings.TrimPrefix(filepath.Clean("/"+strings.TrimSpace(relPath)), "/")
-	target := "/root"
-	if clean != "" && clean != "." {
-		target = "/root/" + clean
-	}
+	target := sbxPath(relPath)
 	res, err := s.Exec(context.Background(), botID, workdir, "find "+quotePOSIX(target)+" -maxdepth 3 -mindepth 1 | head -n 200", 15*time.Second)
 	if err != nil {
 		return nil, err
