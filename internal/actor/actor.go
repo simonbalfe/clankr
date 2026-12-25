@@ -1,0 +1,790 @@
+package actor
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/simonbalfe/clankr/internal/compact"
+	"github.com/simonbalfe/clankr/internal/executor"
+	"github.com/simonbalfe/clankr/internal/llm"
+	"github.com/simonbalfe/clankr/internal/mcp"
+	"github.com/simonbalfe/clankr/internal/store"
+	"github.com/simonbalfe/clankr/internal/tools"
+	"github.com/simonbalfe/clankr/internal/trace"
+)
+
+type Event struct {
+	BotID   string `json:"bot_id"`
+	RunID   string `json:"run_id,omitempty"`
+	Kind    string `json:"kind"`
+	Payload string `json:"payload"`
+}
+
+type Supervisor struct {
+	Store      *store.Store
+	Tracer     *trace.Tracer
+	Tools      *tools.Registry
+	MCP        *mcp.Client
+	LLM        llm.Client
+	Executor   executor.Runner
+	SessionDir string
+
+	mu     sync.Mutex
+	actors map[string]*botActor
+	subs   map[string]map[chan Event]struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+type botActor struct {
+	botID string
+	wake  chan struct{}
+}
+
+func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, sessionDir string) *Supervisor {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Supervisor{
+		Store:      st,
+		Tools:      tools.NewRegistry(),
+		MCP:        mcp.NewClient(),
+		LLM:        client,
+		Executor:   runner,
+		SessionDir: sessionDir,
+		actors:     make(map[string]*botActor),
+		subs:       make(map[string]map[chan Event]struct{}),
+		ctx:        ctx,
+		cancel:     cancel,
+	}
+	s.registerBuiltinTools()
+	return s
+}
+
+func (s *Supervisor) SyncMCPTools(ctx context.Context) int {
+	servers, err := s.Store.ListMCPServers(ctx)
+	if err != nil {
+		return 0
+	}
+	registered := 0
+	for _, srv := range servers {
+		if !srv.Enabled {
+			continue
+		}
+		cfg := mcp.ServerConfig{
+			Name:        srv.Name,
+			URL:         srv.URL,
+			BearerToken: srv.BearerToken,
+			Enabled:     srv.Enabled,
+		}
+		remoteTools, err := s.MCP.ListTools(ctx, cfg)
+		if err != nil {
+			continue
+		}
+		for _, rt := range remoteTools {
+			srvCopy := cfg
+			toolName := rt.Name
+			regName := "mcp__" + srv.Name + "__" + rt.Name
+			params := rt.InputSchema
+			if params == nil {
+				params = map[string]any{"type": "object"}
+			}
+			s.Tools.Register(tools.Tool{
+				Name:        regName,
+				Description: fmt.Sprintf("[%s MCP] %s", srv.Name, rt.Description),
+				Parameters:  params,
+				Replay:      tools.ReplaySafe,
+				Execute: func(callCtx context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+					return s.MCP.CallTool(callCtx, srvCopy, toolName, raw)
+				},
+			})
+			registered++
+		}
+	}
+	return registered
+}
+
+func (s *Supervisor) registerBuiltinTools() {
+	s.Tools.Register(tools.Tool{
+		Name:        "update_memory",
+		Description: "Replace this bot's persistent memory stored in SQLite.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"memory": map[string]any{"type": "string"},
+			},
+			"required": []string{"memory"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				Memory string `json:"memory"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return "memory updated", s.Store.UpdateBotMemory(ctx, api.Bot.ID, args.Memory)
+		},
+	})
+
+	s.Tools.Register(tools.Tool{
+		Name:        "send_message",
+		Description: "Send a durable message to another bot's inbox by bot name or ID.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"to":   map[string]any{"type": "string"},
+				"body": map[string]any{"type": "string"},
+			},
+			"required": []string{"to", "body"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				To   string `json:"to"`
+				Body string `json:"body"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			target, err := s.Store.GetBot(ctx, args.To)
+			if err != nil {
+				return "", fmt.Errorf("target bot %q not found: %w", args.To, err)
+			}
+			_, inserted, err := s.Store.EnqueueInbox(ctx, store.InboxMessage{
+				IdempotencyKey: api.RunID + ":" + api.ToolCallID,
+				ToBotID:        target.ID,
+				FromBotID:      api.Bot.Name,
+				Body:           args.Body,
+				TraceID:        trace.TraceIDFrom(ctx),
+				ParentSpanID:   trace.SpanIDFrom(ctx),
+			})
+			if err != nil {
+				return "", err
+			}
+			s.Wake(target.ID)
+			if inserted {
+				return fmt.Sprintf("queued message to %s", target.Name), nil
+			}
+			return fmt.Sprintf("already delivered message to %s", target.Name), nil
+		},
+	})
+
+	s.Tools.Register(tools.Tool{
+		Name:        "spawn_subagent",
+		Description: "Spawn a focused Go subagent goroutine under the same OTel trace to solve a subtask and return its answer.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"role":     map[string]any{"type": "string"},
+				"prompt":   map[string]any{"type": "string"},
+				"provider": map[string]any{"type": "string"},
+				"model":    map[string]any{"type": "string"},
+			},
+			"required": []string{"role", "prompt"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				Role     string `json:"role"`
+				Prompt   string `json:"prompt"`
+				Provider string `json:"provider"`
+				Model    string `json:"model"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return s.runSubagent(ctx, api.Bot, args.Role, args.Prompt, args.Provider, args.Model)
+		},
+	})
+
+	s.Tools.Register(tools.Tool{
+		Name:        "run_coding_agent",
+		Description: "Delegate a coding or shell task to the durable ACP coding agent in this bot's workspace.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"prompt": map[string]any{"type": "string"},
+			},
+			"required": []string{"prompt"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				Prompt string `json:"prompt"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			prompt := args.Prompt
+			if api.Attempts > 0 {
+				if prior, err := s.Store.ListACPEvents(ctx, api.TaskID); err == nil && len(prior) > 0 {
+					var sb strings.Builder
+					for _, ev := range prior {
+						if ev.Text != "" {
+							sb.WriteString(ev.Text)
+						}
+					}
+					if prev := strings.TrimSpace(sb.String()); prev != "" {
+						prompt = "Previous partial output before restart:\n" + prev + "\n\nContinue task: " + args.Prompt
+					}
+				}
+			}
+			runner := s.Executor
+			if runner == nil {
+				acp := executor.NewACPRunnerFromSpec(api.Bot.Executor)
+				acp.OnUpdate = func(u executor.ACPUpdate) {
+					_ = s.Store.AppendACPEvent(ctx, store.ACPEvent{
+						TaskID:    api.TaskID,
+						BotID:     api.Bot.ID,
+						SessionID: u.SessionID,
+						Kind:      u.Kind,
+						Text:      u.Text,
+						RawJSON:   string(u.Raw),
+					})
+					if s.Tracer != nil && u.Text != "" {
+						_, uSpan := s.Tracer.Start(ctx, "acp.update", u.Kind)
+						uSpan.SetAgent(api.Bot.ID, api.Bot.Name, "").End(u.Text, nil)
+					}
+					if u.Text != "" {
+						s.emit(Event{BotID: api.Bot.ID, RunID: api.RunID, Kind: "tool_update", Payload: u.Text})
+					}
+				}
+				runner = acp
+			}
+			var mcpSpecs []executor.MCPServerSpec
+			if servers, err := s.Store.ListMCPServers(ctx); err == nil {
+				for _, srv := range servers {
+					if srv.Enabled {
+						mcpSpecs = append(mcpSpecs, executor.MCPServerSpec{
+							Name:        srv.Name,
+							URL:         srv.URL,
+							BearerToken: srv.BearerToken,
+						})
+					}
+				}
+			}
+			if skills, err := s.Store.ListSkills(ctx); err == nil && len(skills) > 0 {
+				var skBuf strings.Builder
+				skBuf.WriteString("Shared skills:\n")
+				for _, sk := range skills {
+					fmt.Fprintf(&skBuf, "## %s\n%s\n\n", sk.Name, sk.Body)
+				}
+				prompt = skBuf.String() + "Task:\n" + prompt
+			}
+			return runner.Run(ctx, executor.Request{
+				Workdir:    api.Bot.Workdir,
+				Prompt:     prompt,
+				IsResume:   api.Attempts > 0,
+				MCPServers: mcpSpecs,
+				OnStart: func(pid int) {
+					_ = s.Store.SetToolTaskPID(ctx, api.TaskID, pid)
+				},
+			})
+		},
+	})
+
+	s.Tools.Register(tools.Tool{
+		Name:        "load_skill",
+		Description: "Load the full Markdown instructions for a shared skill by name.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name": map[string]any{"type": "string"},
+			},
+			"required": []string{"name"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+			var args struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			sk, err := s.Store.GetSkill(ctx, args.Name)
+			if err != nil {
+				return "", fmt.Errorf("skill %q not found: %w", args.Name, err)
+			}
+			return sk.Body, nil
+		},
+	})
+
+	s.Tools.Register(tools.Tool{
+		Name:        "send_external",
+		Description: "Send an external message (non-replayable side effect).",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target": map[string]any{"type": "string"},
+				"body":   map[string]any{"type": "string"},
+			},
+			"required": []string{"target", "body"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(_ context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+			var args struct {
+				Target string `json:"target"`
+				Body   string `json:"body"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("sent external message to %s", args.Target), nil
+		},
+	})
+}
+
+func (s *Supervisor) Start(ctx context.Context) error {
+	if _, _, err := s.Store.RecoverInterrupted(ctx); err != nil {
+		return err
+	}
+	go s.SyncMCPTools(s.ctx)
+	bots, err := s.Store.ListBots(ctx)
+	if err != nil {
+		return err
+	}
+	for _, b := range bots {
+		s.Wake(b.ID)
+	}
+	return nil
+}
+
+func (s *Supervisor) Stop() {
+	s.cancel()
+	s.wg.Wait()
+}
+
+func (s *Supervisor) Subscribe(botID string) (chan Event, func()) {
+	ch := make(chan Event, 32)
+	s.mu.Lock()
+	if s.subs[botID] == nil {
+		s.subs[botID] = make(map[chan Event]struct{})
+	}
+	s.subs[botID][ch] = struct{}{}
+	s.mu.Unlock()
+	return ch, func() {
+		s.mu.Lock()
+		delete(s.subs[botID], ch)
+		s.mu.Unlock()
+	}
+}
+
+func (s *Supervisor) emit(ev Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs[ev.BotID] {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (s *Supervisor) Wake(botID string) {
+	s.mu.Lock()
+	a, ok := s.actors[botID]
+	if !ok {
+		a = &botActor{botID: botID, wake: make(chan struct{}, 1)}
+		s.actors[botID] = a
+		s.wg.Add(1)
+		go s.runActor(a)
+	}
+	s.mu.Unlock()
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Supervisor) Submit(ctx context.Context, r store.Run) (store.Run, bool, error) {
+	run, created, err := s.Store.SubmitRun(ctx, r)
+	if err != nil {
+		return store.Run{}, false, err
+	}
+	if run.Status == "queued" || run.Status == "running" {
+		s.Wake(run.BotID)
+	}
+	return run, created, nil
+}
+
+func (s *Supervisor) runActor(a *botActor) {
+	defer s.wg.Done()
+	for {
+		s.drainBot(a.botID)
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-a.wake:
+		}
+	}
+}
+
+func (s *Supervisor) drainBot(botID string) {
+	for {
+		if s.ctx.Err() != nil {
+			return
+		}
+		if inboxMsg, err := s.Store.ClaimNextInbox(s.ctx, botID); err == nil && inboxMsg != nil {
+			prompt := fmt.Sprintf("Message from bot %s: %s", inboxMsg.FromBotID, inboxMsg.Body)
+			_, _, _ = s.Store.SubmitRun(s.ctx, store.Run{
+				RequestID:    "inbox-" + inboxMsg.ID,
+				BotID:        botID,
+				ThreadID:     inboxMsg.ThreadID,
+				Prompt:       prompt,
+				TraceID:      inboxMsg.TraceID,
+				ParentSpanID: inboxMsg.ParentSpanID,
+			})
+		}
+		run, err := s.Store.ClaimNextRun(s.ctx, botID)
+		if err != nil || run == nil {
+			return
+		}
+		s.executeRun(*run)
+	}
+}
+
+func (s *Supervisor) ClientForBot(bot store.Bot) llm.Client {
+	if s.LLM != nil {
+		return s.LLM
+	}
+	lookupKey := func(provider, envKey string) (string, string) {
+		if cred, err := s.Store.GetCredential(s.ctx, provider); err == nil && cred.Secret != "" {
+			return cred.Secret, cred.BaseURL
+		}
+		if v := s.Store.GetSetting(s.ctx, envKey); v != "" {
+			return v, ""
+		}
+		return os.Getenv(envKey), ""
+	}
+	switch bot.Provider {
+	case "openrouter":
+		key, baseURL := lookupKey("openrouter", "OPENROUTER_API_KEY")
+		c := llm.NewOpenRouter(key)
+		if baseURL != "" {
+			c.BaseURL = baseURL
+		}
+		return c
+	case "gemini":
+		key, baseURL := lookupKey("gemini", "GEMINI_API_KEY")
+		c := llm.NewGemini(key)
+		if baseURL != "" {
+			c.BaseURL = baseURL
+		}
+		return c
+	case "openai":
+		key, baseURL := lookupKey("openai", "OPENAI_API_KEY")
+		c := llm.NewOpenRouter(key)
+		if baseURL != "" {
+			c.BaseURL = baseURL
+		} else {
+			c.BaseURL = "https://api.openai.com/v1/chat/completions"
+		}
+		return c
+	case "agy", "":
+		bin := os.Getenv("AGY_BIN")
+		if bin == "" {
+			bin = "agy"
+		}
+		return llm.NewAgy(bin)
+	default:
+		key, baseURL := lookupKey(bot.Provider, strings.ToUpper(bot.Provider)+"_API_KEY")
+		c := llm.NewOpenRouter(key)
+		if baseURL != "" {
+			c.BaseURL = baseURL
+		}
+		return c
+	}
+}
+
+func (s *Supervisor) executeRun(run store.Run) {
+	s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_started", Payload: run.Prompt})
+	runCtx := trace.WithTrace(s.ctx, run.TraceID, run.ParentSpanID)
+	var rootSpan *trace.SpanBuilder
+	if s.Tracer != nil {
+		botForTrace, _ := s.Store.GetBot(s.ctx, run.BotID)
+		runCtx, rootSpan = s.Tracer.Start(runCtx, "invoke_agent", botForTrace.Name)
+		rootSpan.SetAgent(botForTrace.ID, botForTrace.Name, run.ThreadID).
+			SetModel(botForTrace.Provider, botForTrace.Model).
+			SetInput(run.Prompt)
+	}
+	var finalOut string
+	var finalErr error
+	var totalInTok, totalOutTok int
+	defer func() {
+		if rootSpan != nil {
+			rootSpan.SetUsage(totalInTok, totalOutTok).End(finalOut, finalErr)
+		}
+	}()
+
+	for step := 0; step < 12; step++ {
+		if s.ctx.Err() != nil {
+			return
+		}
+		bot, err := s.Store.GetBot(s.ctx, run.BotID)
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		tasks, err := s.Store.ListRunToolTasks(s.ctx, run.RequestID)
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		pendingRan := false
+		for _, t := range tasks {
+			if t.Status == "needs_human" {
+				finalErr = fmt.Errorf("%s", t.Error)
+				_ = s.Store.CompleteRun(s.ctx, run.RequestID, "needs_human", "", t.Error)
+				s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "needs_human", Payload: t.ToolName})
+				return
+			}
+			if t.Status == "pending" {
+				pendingRan = true
+				s.runToolTask(runCtx, bot, t)
+				if s.ctx.Err() != nil {
+					return
+				}
+			}
+		}
+		if pendingRan {
+			continue
+		}
+
+		client := s.ClientForBot(bot)
+		skills, _ := s.Store.ListSkills(s.ctx)
+		sysPrompt := buildSystemPrompt(bot, skills)
+		_, compacted, err := compact.Run(s.ctx, s.Store, client, bot, run.ThreadID, false, sysPrompt)
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		if compacted {
+			s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "compacted", Payload: run.ThreadID})
+		}
+
+		allMsgs, err := s.Store.ListMessages(s.ctx, run.ThreadID)
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		latestComp, err := s.Store.LatestCompaction(s.ctx, run.ThreadID)
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		active := compact.ActiveMessages(allMsgs, latestComp)
+		chatMsgs := compact.BuildContext(sysPrompt, latestComp, active)
+
+		var chatSpan *trace.SpanBuilder
+		if s.Tracer != nil {
+			_, chatSpan = s.Tracer.Start(runCtx, "chat", bot.Model)
+			chatSpan.SetAgent(bot.ID, bot.Name, run.ThreadID).
+				SetModel(bot.Provider, bot.Model).
+				SetInput(chatMsgs)
+		}
+		llmStart := time.Now()
+		resp, err := client.Chat(s.ctx, llm.ChatRequest{
+			Model:    bot.Model,
+			Messages: chatMsgs,
+			Tools:    s.Tools.Specs(),
+		})
+		inTok := compact.EstimateContextTokens(sysPrompt, latestComp, active)
+		outTok := store.EstimateTokens(resp.Content)
+		totalInTok += inTok
+		totalOutTok += outTok
+		if chatSpan != nil {
+			chatSpan.SetUsage(inTok, outTok).End(resp, err)
+		}
+		spanStatus := "ok"
+		spanErr := ""
+		if err != nil {
+			spanStatus = "error"
+			spanErr = err.Error()
+		}
+		_ = s.Store.RecordSpan(s.ctx, store.TelemetrySpan{
+			BotID:        bot.ID,
+			RunID:        run.RequestID,
+			Kind:         "llm",
+			Name:         "chat",
+			Provider:     bot.Provider,
+			Model:        bot.Model,
+			Status:       spanStatus,
+			LatencyMS:    time.Since(llmStart).Milliseconds(),
+			InputTokens:  inTok,
+			OutputTokens: outTok,
+			Error:        spanErr,
+		})
+		if err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_failed", Payload: err.Error()})
+			return
+		}
+
+		if len(resp.ToolCalls) == 0 {
+			if err := s.Store.SaveAssistantTurn(s.ctx, run, resp.Content, nil, nil); err != nil {
+				finalErr = err
+				_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+				return
+			}
+			finalOut = resp.Content
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "done", resp.Content, "")
+			s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_done", Payload: resp.Content})
+			return
+		}
+
+		var newTasks []store.ToolTask
+		for _, tc := range resp.ToolCalls {
+			policy := s.Tools.ReplayPolicy(tc.Function.Name)
+			newTasks = append(newTasks, store.ToolTask{
+				ToolCallID:   tc.ID,
+				ToolName:     tc.Function.Name,
+				ArgsJSON:     tc.Function.Arguments,
+				ReplayPolicy: policy,
+			})
+		}
+		if err := s.Store.SaveAssistantTurn(s.ctx, run, resp.Content, resp.ToolCalls, newTasks); err != nil {
+			finalErr = err
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
+			return
+		}
+		s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "tool_calls_queued", Payload: fmt.Sprintf("%d", len(newTasks))})
+	}
+	finalErr = fmt.Errorf("max turns reached")
+	_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", "max turns reached")
+}
+
+func (s *Supervisor) runToolTask(runCtx context.Context, bot store.Bot, t store.ToolTask) {
+	if err := s.Store.StartToolTask(s.ctx, t.ID, 0); err != nil {
+		return
+	}
+	toolCtx := runCtx
+	var toolSpan *trace.SpanBuilder
+	if s.Tracer != nil {
+		toolCtx, toolSpan = s.Tracer.Start(runCtx, "execute_tool", t.ToolName)
+		toolSpan.SetAgent(bot.ID, bot.Name, t.ThreadID).
+			SetTool(t.ToolName, t.ToolCallID).
+			SetInput(t.ArgsJSON)
+	}
+	toolStart := time.Now()
+	s.emit(Event{BotID: bot.ID, RunID: t.RunID, Kind: "tool_started", Payload: t.ToolName})
+
+	result, toolErr := s.Tools.Execute(toolCtx, t.ToolName, json.RawMessage(t.ArgsJSON), tools.API{
+		TaskID:     t.ID,
+		RunID:      t.RunID,
+		ToolCallID: t.ToolCallID,
+		Attempts:   t.Attempts,
+		Bot:        bot,
+	})
+
+	if s.ctx.Err() != nil {
+		return
+	}
+	if toolSpan != nil {
+		toolSpan.End(result, toolErr)
+	}
+	errStr := ""
+	tStatus := "ok"
+	if toolErr != nil {
+		errStr = toolErr.Error()
+		tStatus = "error"
+	}
+	_ = s.Store.RecordSpan(s.ctx, store.TelemetrySpan{
+		BotID:        bot.ID,
+		RunID:        t.RunID,
+		Kind:         "tool",
+		Name:         t.ToolName,
+		Provider:     bot.Executor,
+		Status:       tStatus,
+		LatencyMS:    time.Since(toolStart).Milliseconds(),
+		OutputTokens: store.EstimateTokens(result),
+		Error:        errStr,
+	})
+	_ = s.Store.CompleteToolTask(s.ctx, t, result, errStr)
+	s.emit(Event{BotID: bot.ID, RunID: t.RunID, Kind: "tool_done", Payload: t.ToolName})
+}
+
+func (s *Supervisor) runSubagent(parentCtx context.Context, parent store.Bot, role, prompt, provider, model string) (string, error) {
+	if role == "" {
+		role = "subagent"
+	}
+	subBot := parent
+	subBot.Name = role
+	subBot.Role = role
+	if provider != "" {
+		subBot.Provider = provider
+	}
+	if model != "" {
+		subBot.Model = model
+	}
+
+	subCtx := parentCtx
+	var subSpan *trace.SpanBuilder
+	if s.Tracer != nil {
+		subCtx, subSpan = s.Tracer.Start(parentCtx, "invoke_agent", role)
+		subSpan.SetAgent(parent.ID, role, "").
+			SetModel(subBot.Provider, subBot.Model).
+			SetInput(prompt)
+	}
+
+	done := make(chan struct {
+		out string
+		err error
+	}, 1)
+	go func() {
+		client := s.ClientForBot(subBot)
+		msgs := []llm.ChatMessage{
+			{Role: "system", Content: "You are a focused subagent with role: " + role},
+			{Role: "user", Content: prompt},
+		}
+		var chatSpan *trace.SpanBuilder
+		if s.Tracer != nil {
+			_, chatSpan = s.Tracer.Start(subCtx, "chat", subBot.Model)
+			chatSpan.SetAgent(parent.ID, role, "").
+				SetModel(subBot.Provider, subBot.Model).
+				SetInput(msgs)
+		}
+		resp, err := client.Chat(s.ctx, llm.ChatRequest{
+			Model:    subBot.Model,
+			Messages: msgs,
+		})
+		if chatSpan != nil {
+			chatSpan.SetUsage(store.EstimateTokens(prompt), store.EstimateTokens(resp.Content)).End(resp, err)
+		}
+		done <- struct {
+			out string
+			err error
+		}{out: resp.Content, err: err}
+	}()
+
+	res := <-done
+	if subSpan != nil {
+		subSpan.End(res.out, res.err)
+	}
+	return res.out, res.err
+}
+
+func buildSystemPrompt(bot store.Bot, skills []store.Skill) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "You are %s.\nRole: %s\n", bot.Name, bot.Role)
+	if bot.Memory != "" {
+		fmt.Fprintf(&sb, "\nPersistent Memory:\n%s\n", bot.Memory)
+	}
+	if len(skills) > 0 {
+		sb.WriteString("\nAvailable Skills (call load_skill with name to read full instructions):\n")
+		for _, sk := range skills {
+			fmt.Fprintf(&sb, "- %s: %s\n", sk.Name, sk.Description)
+		}
+	}
+	return sb.String()
+}

@@ -1,0 +1,309 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  useNavigate,
+  useParams,
+  useRouterState,
+  useSearch,
+} from "@tanstack/react-router";
+import { Activity, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
+import {
+  useBotEvents,
+  useBotRuns,
+  useBots,
+  useBotThreads,
+  useCompactThread,
+} from "./api/queries";
+import type { DetailsTab } from "./api/types";
+import { ChatView } from "./components/chat-view";
+import { DetailsDrawer } from "./components/details-drawer";
+import { BotMark } from "./components/shared";
+import { Sidebar } from "./components/sidebar";
+import { TracesView } from "./components/traces-view";
+import { Button } from "./components/ui/button";
+
+type BotSearch = {
+  thread?: string;
+  details?: boolean;
+  tab?: DetailsTab;
+};
+
+function parseBotSearch(raw: Record<string, unknown>): BotSearch {
+  const tab = raw.tab;
+  return {
+    thread: typeof raw.thread === "string" ? raw.thread : undefined,
+    details: raw.details === true || raw.details === "true" ? true : undefined,
+    tab: tab === "bot" || tab === "auth" || tab === "tools" || tab === "runs" ? tab : undefined,
+  };
+}
+
+function RootShell() {
+  const [showNewBot, setShowNewBot] = useState(false);
+  const botId = useRouterState({
+    select: (s) => {
+      const m = s.location.pathname.match(/^\/bots\/([^/]+)/);
+      return m ? decodeURIComponent(m[1]) : undefined;
+    },
+  });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowNewBot(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-white text-zinc-950">
+      <Sidebar activeBotId={botId} showNewBot={showNewBot} setShowNewBot={setShowNewBot} />
+      <Outlet />
+    </div>
+  );
+}
+
+function IndexRedirect() {
+  const { data: bots = [], isLoading } = useBots();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (bots.length > 0) {
+      navigate({ to: "/bots/$botId", params: { botId: bots[0].id }, replace: true });
+    }
+  }, [bots, navigate]);
+
+  return (
+    <main className="flex flex-1 items-center justify-center bg-white text-xs text-zinc-500">
+      {isLoading ? "Loading bots..." : "Create a bot to get started."}
+    </main>
+  );
+}
+
+function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
+  const { botId } = useParams({ strict: false }) as { botId: string };
+  const search = useSearch({ strict: false }) as BotSearch;
+  const navigate = useNavigate();
+
+  const { data: bots = [] } = useBots();
+  const { data: threads = [] } = useBotThreads(botId);
+  const { data: runs } = useBotRuns(botId);
+  const compactThread = useCompactThread(botId);
+  const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
+
+  const wasActiveRef = useRef(false);
+  const hasActiveRun = Boolean(runs?.some((r) => r.status === "queued" || r.status === "running"));
+
+  useEffect(() => {
+    if (wasActiveRef.current && !hasActiveRun && thinkingLabel !== "Compacting context") {
+      setThinkingLabel("");
+    }
+    wasActiveRef.current = hasActiveRun;
+  }, [hasActiveRun, thinkingLabel, setThinkingLabel]);
+
+  const bot = bots.find((b) => b.id === botId) ?? null;
+  const showDetails = Boolean(search.details) && mode === "chat";
+  const activeTab: DetailsTab = search.tab ?? "bot";
+
+  const activeThreadId =
+    search.thread === ""
+      ? ""
+      : search.thread ?? threads[0]?.id ?? "";
+
+  useEffect(() => {
+    if (!showDetails) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        navigate({
+          to: "/bots/$botId",
+          params: { botId },
+          search: { thread: search.thread },
+          replace: true,
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showDetails, botId, search.thread, navigate]);
+
+  async function handleCompact() {
+    if (!activeThreadId) return;
+    setThinkingLabel("Compacting context");
+    try {
+      await compactThread.mutateAsync(activeThreadId);
+    } finally {
+      setThinkingLabel("");
+    }
+  }
+
+  return (
+    <>
+      <main className="flex min-w-0 flex-1 flex-col bg-white">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {bot && <BotMark name={bot.name} active />}
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-zinc-950">
+                {bot ? bot.name : "Select a Bot"}
+              </div>
+              {bot && (
+                <div className="truncate font-mono text-[11px] text-zinc-500">
+                  {bot.provider || "agy"} / {bot.model}
+                  {bot.provider === "agy" && bot.executor ? ` (${bot.executor})` : ""}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {bot && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  navigate({
+                    to: "/bots/$botId",
+                    params: { botId },
+                    search: { thread: "" },
+                  })
+                }
+              >
+                <SquarePen className="h-3.5 w-3.5" />
+                <span>New</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCompact}
+                disabled={!activeThreadId || compactThread.isPending}
+              >
+                <Minimize2 className="h-3.5 w-3.5" />
+                <span>Compact</span>
+              </Button>
+              <Button
+                type="button"
+                variant={mode === "traces" ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  if (mode === "traces") {
+                    navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread } });
+                  } else {
+                    navigate({ to: "/bots/$botId/traces", params: { botId } });
+                  }
+                }}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>Traces</span>
+              </Button>
+              <Button
+                type="button"
+                variant={showDetails ? "default" : "outline"}
+                size="sm"
+                onClick={() =>
+                  navigate({
+                    to: "/bots/$botId",
+                    params: { botId },
+                    search: showDetails
+                      ? { thread: search.thread }
+                      : { thread: search.thread, details: true, tab: activeTab },
+                  })
+                }
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Details</span>
+              </Button>
+            </div>
+          )}
+        </header>
+
+        {!bot ? (
+          <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">Bot not found.</div>
+        ) : mode === "traces" ? (
+          <TracesView />
+        ) : (
+          <ChatView
+            bot={bot}
+            threadId={activeThreadId}
+            onThreadCreated={(tid) =>
+              navigate({
+                to: "/bots/$botId",
+                params: { botId },
+                search: { ...search, thread: tid },
+                replace: true,
+              })
+            }
+            thinkingLabel={thinkingLabel}
+            setThinkingLabel={setThinkingLabel}
+          />
+        )}
+      </main>
+
+      {bot && showDetails && (
+        <DetailsDrawer
+          bot={bot}
+          tab={activeTab}
+          onTabChange={(tab) =>
+            navigate({
+              to: "/bots/$botId",
+              params: { botId },
+              search: { ...search, details: true, tab },
+              replace: true,
+            })
+          }
+          threadId={activeThreadId}
+          onSelectThread={(tid) =>
+            navigate({
+              to: "/bots/$botId",
+              params: { botId },
+              search: { ...search, thread: tid },
+            })
+          }
+          events={events}
+        />
+      )}
+    </>
+  );
+}
+
+const rootRoute = createRootRoute({ component: RootShell });
+
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/",
+  component: IndexRedirect,
+});
+
+function BotChatPage() {
+  return <BotWorkspace mode="chat" />;
+}
+
+function BotTracesPage() {
+  return <BotWorkspace mode="traces" />;
+}
+
+const botChatRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/bots/$botId",
+  validateSearch: parseBotSearch,
+  component: BotChatPage,
+});
+
+const botTracesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/bots/$botId/traces",
+  component: BotTracesPage,
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, botChatRoute, botTracesRoute]);
+
+export const router = createRouter({ routeTree });
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

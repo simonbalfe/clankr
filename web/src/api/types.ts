@@ -1,0 +1,130 @@
+export type Bot = {
+  id: string;
+  name: string;
+  role: string;
+  provider: string;
+  model: string;
+  executor: string;
+  memory: string;
+  workdir: string;
+};
+
+export type Thread = {
+  id: string;
+  bot_id: string;
+  title: string;
+  created_at: number;
+};
+
+export type Run = {
+  request_id: string;
+  bot_id: string;
+  thread_id: string;
+  prompt: string;
+  status: string;
+  final_answer: string;
+  error?: string;
+};
+
+export type Message = {
+  id: number;
+  role: string;
+  content: string;
+  tool_call_id?: string;
+  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+};
+
+export type Compaction = {
+  id: number;
+  summary: string;
+  first_kept_message_id: number;
+};
+
+export type ThreadMessagesResponse = {
+  messages: Message[];
+  latest_compaction: Compaction | null;
+};
+
+export type LiveEvent = {
+  kind: string;
+  payload: string;
+};
+
+export type ProviderStatus = {
+  id: string;
+  label: string;
+  status: string;
+};
+
+export type KeyStatus = {
+  openrouter: boolean;
+  gemini: boolean;
+  openai?: boolean;
+};
+
+export type TraceSummary = {
+  trace_id: string;
+  root_name: string;
+  agent_name: string;
+  status: string;
+  span_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  latency_ms: number;
+  started_at: number;
+};
+
+export type OTelSpan = {
+  span_id: string;
+  trace_id: string;
+  parent_span_id?: string;
+  operation: string;
+  name: string;
+  agent_name?: string;
+  provider?: string;
+  model?: string;
+  status: string;
+  latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  attributes: Record<string, unknown>;
+  input_json?: string;
+  output_json?: string;
+  error?: string;
+};
+
+export type MCPServer = {
+  name: string;
+  url: string;
+  has_token: boolean;
+  enabled: boolean;
+};
+
+export type Skill = {
+  name: string;
+  description: string;
+  body: string;
+};
+
+export type ModelOption = {
+  id: string;
+  name: string;
+};
+
+export type DetailsTab = "bot" | "auth" | "tools" | "runs";
+
+export const EXECUTOR_PRESETS = ["pi-acp", "agy acp", "gemini --acp"] as const;
+
+export const PROVIDER_PRESETS = [
+  { id: "agy", label: "Antigravity (agy)" },
+  { id: "openrouter", label: "OpenRouter (300+ models)" },
+  { id: "gemini", label: "Gemini API ($100 credits)" },
+  { id: "openai", label: "OpenAI API" },
+] as const;
+
+export const MODEL_SUGGESTIONS: Record<string, string[]> = {
+  agy: ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-hydrogen-medium"],
+  openrouter: ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "google/gemini-2.5-pro", "x-ai/grok-3", "deepseek/deepseek-r1"],
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro"],
+  openai: ["gpt-4.1", "gpt-4.1-mini", "o4-mini"],
+};

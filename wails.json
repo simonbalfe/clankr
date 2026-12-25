@@ -1,0 +1,13 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "clankr",
+  "outputfilename": "clankr",
+  "frontend:dir": "web",
+  "frontend:install": "bun install",
+  "frontend:build": "bun run build",
+  "frontend:dev:watcher": "bun run dev",
+  "frontend:dev:serverUrl": "http://localhost:5174",
+  "author": {
+    "name": "Simon Balfe"
+  }
+}

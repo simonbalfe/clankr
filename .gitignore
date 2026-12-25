@@ -1,0 +1,15 @@
+.DS_Store
+.env
+.env.*
+data/
+build/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+web/node_modules/
+web/dist/
+web/package.json.md5
+web/wailsjs/

@@ -1,0 +1,57 @@
+# clankr
+
+Lightweight, durable Go agent actor runtime backed by SQLite over an S3-compatible VFS, with an embedded React UI and native macOS desktop app via Wails.
+
+## Features
+
+- **Durable actors in pure Go:** One goroutine per bot with persistent threads, token compaction, memory, and subagent spawning (`spawn_subagent`).
+- **S3-agnostic SQLite VFS (`internal/objvfs`):** Zero-CGO SQLite VFS with lazy 4 KB page caching and parallel flush to any S3-compatible bucket (R2, S3, MinIO). Falls back to local SQLite when no S3 env vars are set.
+- **Agnostic model & executor layer:** Direct HTTP streaming for OpenRouter, Gemini API, and OpenAI API, plus JSON-RPC 2.0 ACP executors (`pi-acp`, `agy acp`, `gemini --acp`).
+- **Shared MCP servers & skills:** Streamable-HTTP MCP tools and Markdown skills injected across both direct LLM and ACP runs.
+- **Built-in OpenTelemetry tracing:** Nested `gen_ai.*` spans (`invoke_agent`, `chat`, `execute_tool`, `acp.update`) stored in `telemetry.db` with a 3-column waterfall inspector.
+- **Single-binary desktop app:** Native macOS `.app` via Wails v2 + React, Tailwind v4, shadcn/ui, TanStack Query, and TanStack Router.
+
+## Quickstart
+
+### Headless server
+
+```bash
+cd web && bun install && bun run build && cd ..
+go run ./cmd/clankr
+```
+
+Open `http://127.0.0.1:8787`.
+
+### Native desktop app (Wails)
+
+```bash
+wails build
+open build/bin/clankr.app
+```
+
+## Configuration
+
+All environment variables are optional; without S3 settings, `clankr` uses local SQLite under `data/`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8787` | Local HTTP port |
+| `CLANKR_DB` | `data/clankr.sqlite` | Local SQLite path (when S3 is unset) |
+| `CLANKR_TRACE_DB` | `data/telemetry.sqlite` | Local OTel trace SQLite path |
+| `CLANKR_DB_NAME` | `clankr.db` | Object key database filename on S3 |
+| `S3_ENDPOINT` | — | S3-compatible endpoint URL (or set `R2_ACCOUNT_ID`) |
+| `S3_BUCKET` | — | Bucket name |
+| `S3_PREFIX` | `clankr` | Key prefix inside the bucket |
+| `S3_REGION` | `auto` | Bucket region |
+| `S3_ACCESS_KEY_ID` | — | S3 access key |
+| `S3_SECRET_ACCESS_KEY` | — | S3 secret key |
+| `OPENROUTER_API_KEY` | — | OpenRouter API key (or set in UI) |
+| `GEMINI_API_KEY` | — | Gemini API key (or set in UI) |
+| `OPENAI_API_KEY` | — | OpenAI API key (or set in UI) |
+
+## Tests
+
+```bash
+go test -race ./...
+cd web && bunx tsc --noEmit && bun run build
+```
