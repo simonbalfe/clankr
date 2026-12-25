@@ -75,6 +75,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/repos/namespaces", s.handleListNamespaces)
 	mux.HandleFunc("GET /api/repos", s.handleListRepos)
 	mux.HandleFunc("POST /api/repos", s.handleCreateRepo)
+	mux.HandleFunc("GET /api/bots/{id}/browser/frame", s.handleBrowserFrame)
+	mux.HandleFunc("POST /api/bots/{id}/browser/navigate", s.handleBrowserNavigate)
+	mux.HandleFunc("POST /api/bots/{id}/browser/click", s.handleBrowserClick)
+	mux.HandleFunc("POST /api/bots/{id}/browser/input", s.handleBrowserInput)
+	mux.HandleFunc("POST /api/bots/{id}/browser/scroll", s.handleBrowserScroll)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))

@@ -9,7 +9,7 @@ import {
   useRouterState,
   useSearch,
 } from "@tanstack/react-router";
-import { Activity, GitBranch, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
+import { Activity, GitBranch, Globe, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
 import {
   useBotEvents,
   useBotRuns,
@@ -20,6 +20,7 @@ import {
   useSendRun,
 } from "./api/queries";
 import type { DetailsTab } from "./api/types";
+import { BrowserPane } from "./components/browser-pane";
 import { ChatView } from "./components/chat-view";
 import { DetailsDrawer } from "./components/details-drawer";
 import { RoomView } from "./components/room-view";
@@ -102,9 +103,11 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   const sendRun = useSendRun(botId);
   const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
   const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
+  const [showBrowser, setShowBrowser] = useState(false);
 
   useEffect(() => {
     setArtifact(null);
+    setShowBrowser(false);
   }, [botId, search.thread, mode]);
 
   const wasActiveRef = useRef(false);
@@ -222,10 +225,29 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               </Button>
               <Button
                 type="button"
+                variant={showBrowser ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  const next = !showBrowser;
+                  setShowBrowser(next);
+                  if (next) {
+                    setArtifact(null);
+                    if (showDetails) {
+                      navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread }, replace: true });
+                    }
+                  }
+                }}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>Browser</span>
+              </Button>
+              <Button
+                type="button"
                 variant={showDetails ? "default" : "outline"}
                 size="sm"
                 onClick={() => {
                   setArtifact(null);
+                  setShowBrowser(false);
                   navigate({
                     to: "/bots/$botId",
                     params: { botId },
@@ -280,7 +302,11 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
         )}
       </main>
 
-      {bot && artifact && mode === "chat" && (
+      {bot && showBrowser && mode === "chat" && (
+        <BrowserPane botId={bot.id} onClose={() => setShowBrowser(false)} />
+      )}
+
+      {bot && artifact && !showBrowser && mode === "chat" && (
         <ArtifactPane
           title={artifact.title}
           html={artifact.html}
