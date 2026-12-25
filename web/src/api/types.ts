@@ -8,6 +8,7 @@ export type Bot = {
   memory: string;
   workdir: string;
   repo: string;
+  status?: "idle" | "running" | "failed";
 };
 
 export type RepoNamespace = {

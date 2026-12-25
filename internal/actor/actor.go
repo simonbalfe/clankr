@@ -46,6 +46,8 @@ type Supervisor struct {
 	actors     map[string]*botActor
 	subs       map[string]map[chan Event]struct{}
 	botMsgHops map[string]int
+	activeRuns map[string]int
+	lastStatus map[string]string
 	ctx        context.Context
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
@@ -82,6 +84,8 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 		actors:      make(map[string]*botActor),
 		subs:        make(map[string]map[chan Event]struct{}),
 		botMsgHops:  make(map[string]int),
+		activeRuns:  make(map[string]int),
+		lastStatus:  make(map[string]string),
 		ctx:         ctx,
 		cancel:     cancel,
 	}
@@ -904,6 +908,18 @@ func (s *Supervisor) emit(ev Event) {
 	}
 }
 
+func (s *Supervisor) BotStatus(botID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeRuns[botID] > 0 {
+		return "running"
+	}
+	if st := s.lastStatus[botID]; st == "failed" {
+		return "failed"
+	}
+	return "idle"
+}
+
 func (s *Supervisor) Wake(botID string) {
 	s.mu.Lock()
 	a, ok := s.actors[botID]
@@ -1051,6 +1067,10 @@ func (s *Supervisor) ClientForBot(bot store.Bot) llm.Client {
 }
 
 func (s *Supervisor) executeRun(run store.Run) {
+	s.mu.Lock()
+	s.activeRuns[run.BotID]++
+	s.lastStatus[run.BotID] = "running"
+	s.mu.Unlock()
 	s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_started", Payload: run.Prompt})
 	runCtx := trace.WithTrace(s.ctx, run.TraceID, run.ParentSpanID)
 	var rootSpan *trace.SpanBuilder
@@ -1065,6 +1085,16 @@ func (s *Supervisor) executeRun(run store.Run) {
 	var finalErr error
 	var totalInTok, totalOutTok int
 	defer func() {
+		s.mu.Lock()
+		if s.activeRuns[run.BotID] > 0 {
+			s.activeRuns[run.BotID]--
+		}
+		if finalErr != nil {
+			s.lastStatus[run.BotID] = "failed"
+		} else {
+			s.lastStatus[run.BotID] = "idle"
+		}
+		s.mu.Unlock()
 		if rootSpan != nil {
 			rootSpan.SetUsage(totalInTok, totalOutTok).End(finalOut, finalErr)
 		}

@@ -64,6 +64,7 @@ export function useBots() {
   return useQuery({
     queryKey: qk.bots,
     queryFn: () => api<Bot[]>("/api/bots"),
+    refetchInterval: 2500,
   });
 }
 

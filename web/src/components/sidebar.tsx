@@ -188,7 +188,18 @@ export function Sidebar({
             >
               <BotMark name={b.name} active={active} />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-semibold text-zinc-900">{b.name}</div>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-semibold text-zinc-900">{b.name}</span>
+                  {b.status === "running" && (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[10px] font-medium text-emerald-500">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                      working
+                    </span>
+                  )}
+                  {b.status === "failed" && (
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" title="Last run failed" />
+                  )}
+                </div>
                 <div className="flex items-center gap-1 truncate text-[11px] text-zinc-500">
                   {b.repo ? (
                     <>

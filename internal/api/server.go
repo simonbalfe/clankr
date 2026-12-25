@@ -133,10 +133,19 @@ func (s *Server) handleListBots(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if bots == nil {
-		bots = []store.Bot{}
+	type botView struct {
+		store.Bot
+		Status string `json:"status"`
 	}
-	writeJSON(w, http.StatusOK, bots)
+	out := make([]botView, 0, len(bots))
+	for _, b := range bots {
+		st := "idle"
+		if s.Sup != nil {
+			st = s.Sup.BotStatus(b.ID)
+		}
+		out = append(out, botView{Bot: b, Status: st})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleUpdateBot(w http.ResponseWriter, r *http.Request) {
