@@ -35,13 +35,16 @@ type Supervisor struct {
 	SessionDir  string
 	IdleTimeout time.Duration
 
-	mu     sync.Mutex
-	actors map[string]*botActor
-	subs   map[string]map[chan Event]struct{}
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	mu         sync.Mutex
+	actors     map[string]*botActor
+	subs       map[string]map[chan Event]struct{}
+	botMsgHops map[string]int
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 }
+
+const maxBotMessageHops = 3
 
 type botActor struct {
 	botID string
@@ -59,8 +62,9 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 		SessionDir:  sessionDir,
 		IdleTimeout: 5 * time.Minute,
 		actors:      make(map[string]*botActor),
-		subs:       make(map[string]map[chan Event]struct{}),
-		ctx:        ctx,
+		subs:        make(map[string]map[chan Event]struct{}),
+		botMsgHops:  make(map[string]int),
+		ctx:         ctx,
 		cancel:     cancel,
 	}
 	s.registerBuiltinTools()
@@ -188,6 +192,23 @@ func (s *Supervisor) registerBuiltinTools() {
 			if err != nil {
 				return "", fmt.Errorf("target bot %q not found: %w", args.To, err)
 			}
+			if target.ID == api.Bot.ID {
+				return "cannot send_message to yourself", nil
+			}
+			hopKey := trace.TraceIDFrom(ctx)
+			if hopKey == "" {
+				hopKey = api.RunID
+			}
+			s.mu.Lock()
+			if s.botMsgHops[hopKey] >= maxBotMessageHops {
+				s.mu.Unlock()
+				return fmt.Sprintf("bot-to-bot message limit (%d) reached for this trace; stop messaging other bots and reply directly.", maxBotMessageHops), nil
+			}
+			s.botMsgHops[hopKey]++
+			if len(s.botMsgHops) > 1000 {
+				s.botMsgHops = map[string]int{hopKey: s.botMsgHops[hopKey]}
+			}
+			s.mu.Unlock()
 			_, inserted, err := s.Store.EnqueueInbox(ctx, store.InboxMessage{
 				IdempotencyKey: api.RunID + ":" + api.ToolCallID,
 				ToBotID:        target.ID,

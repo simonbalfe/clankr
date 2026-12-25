@@ -2,6 +2,7 @@ package actor
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/simonbalfe/clankr/internal/llm"
 	"github.com/simonbalfe/clankr/internal/store"
+	"github.com/simonbalfe/clankr/internal/tools"
+	"github.com/simonbalfe/clankr/internal/trace"
 )
 
 func TestBotDirectoryAndGroupChatMentions(t *testing.T) {
@@ -75,4 +78,36 @@ func TestBotDirectoryAndGroupChatMentions(t *testing.T) {
 	if msgs[1].SenderName != "alice" || msgs[2].SenderName != "bob" {
 		t.Fatalf("unexpected reply order: %+v", msgs)
 	}
+}
+
+func TestSendMessageHopCap(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "hops.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	alice, _ := st.CreateBot(ctx, store.Bot{Name: "alice", Role: "A", Model: "mock"})
+	bob, _ := st.CreateBot(ctx, store.Bot{Name: "bob", Role: "B", Model: "mock"})
+	sup := NewSupervisor(st, &scriptedLLM{handler: func(_ int, _ llm.ChatRequest) llm.ChatResponse {
+		return llm.ChatResponse{Content: "ok"}
+	}}, &fakeRunner{}, t.TempDir())
+
+	tCtx := trace.WithTrace(ctx, "tr_hop_test", "sp_root")
+	args, _ := json.Marshal(map[string]string{"to": "bob", "body": "ping"})
+	for i := 0; i < maxBotMessageHops; i++ {
+		res, err := sup.Tools.Execute(tCtx, "send_message", args, tools.API{RunID: "r1", ToolCallID: string(rune('a' + i)), Bot: alice})
+		if err != nil || !strings.Contains(res, "queued") {
+			t.Fatalf("hop %d expected queued, got res=%q err=%v", i+1, res, err)
+		}
+	}
+	res, err := sup.Tools.Execute(tCtx, "send_message", args, tools.API{RunID: "r1", ToolCallID: "z", Bot: alice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res, "limit") {
+		t.Fatalf("expected hop limit message on 4th hop, got %q", res)
+	}
+	_ = bob
 }
