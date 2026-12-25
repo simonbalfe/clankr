@@ -1100,7 +1100,7 @@ func (s *Supervisor) executeRun(run store.Run) {
 		}
 	}()
 
-	for step := 0; step < 40; step++ {
+	for {
 		if s.ctx.Err() != nil {
 			return
 		}
@@ -1240,8 +1240,6 @@ func (s *Supervisor) executeRun(run store.Run) {
 		}
 		s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "tool_calls_queued", Payload: fmt.Sprintf("%d", len(newTasks))})
 	}
-	finalErr = fmt.Errorf("max turns reached")
-	_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", "max turns reached")
 }
 
 func (s *Supervisor) runToolTask(runCtx context.Context, bot store.Bot, t store.ToolTask) {
