@@ -1,10 +1,15 @@
 package actor
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -340,11 +345,11 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_clone_repo",
-		Description: "Clone a Cloudflare Artifacts repo (e.g. 'playground/my-repo' or 'templates/simple-boilerplate') or public git URL into this bot's isolated sandbox with a short-lived repo-scoped token so you can edit, commit, and push without seeing host credentials.",
+		Description: "Clone a Cloudflare Artifacts repo (e.g. 'playground/my-repo'), GitHub repo (e.g. 'github:owner/repo' or 'https://github.com/owner/repo'), or public git URL into this bot's isolated sandbox with scoped host auth so you can edit, commit, and push without seeing host credentials.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"repo":  map[string]any{"type": "string", "description": "Cloudflare Artifacts 'namespace/repo' or public https:// git URL"},
+				"repo":  map[string]any{"type": "string", "description": "Artifacts 'namespace/repo', GitHub 'github:owner/repo', or https:// git URL"},
 				"dir":   map[string]any{"type": "string", "description": "Optional target directory name inside /root"},
 				"scope": map[string]any{"type": "string", "description": "'write' (default) or 'read'"},
 			},
@@ -363,11 +368,30 @@ func (s *Supervisor) registerBuiltinTools() {
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
 			}
-			if strings.TrimSpace(args.Repo) == "" {
+			repoArg := strings.TrimSpace(args.Repo)
+			if repoArg == "" {
 				return "", fmt.Errorf("repo is required")
 			}
-			var remoteURL, token, defaultDir string
-			if ns, repoName, ok := sandbox.ParseArtifactsRef(args.Repo); ok {
+			var remoteURL, token, authHeader, defaultDir string
+			var shallow bool
+			if strings.HasPrefix(repoArg, "github:") || strings.HasPrefix(repoArg, "https://github.com/") {
+				slug := strings.TrimPrefix(repoArg, "github:")
+				slug = strings.TrimPrefix(slug, "https://github.com/")
+				slug = strings.TrimSuffix(strings.Trim(slug, "/"), ".git")
+				parts := strings.Split(slug, "/")
+				if len(parts) != 2 {
+					return "", fmt.Errorf("invalid GitHub repo %q (expected owner/repo)", repoArg)
+				}
+				ghTok := resolveGitHubToken(ctx)
+				if ghTok == "" {
+					return "", fmt.Errorf("no GitHub token available on host (set GH_TOKEN or run gh auth login)")
+				}
+				remoteURL = "https://github.com/" + slug + ".git"
+				token = ghTok
+				authHeader = "Authorization: Basic " + base64Basic("x-access-token", ghTok)
+				defaultDir = parts[1]
+				shallow = true
+			} else if ns, repoName, ok := sandbox.ParseArtifactsRef(repoArg); ok {
 				ac := sandbox.NewArtifacts("")
 				tok, err := ac.IssueToken(ctx, ns, repoName, args.Scope, 1800)
 				if err != nil {
@@ -375,9 +399,10 @@ func (s *Supervisor) registerBuiltinTools() {
 				}
 				remoteURL = ac.RemoteURL(ns, repoName)
 				token = tok.Plaintext
+				authHeader = "Authorization: Bearer " + tok.Plaintext
 				defaultDir = repoName
 			} else {
-				remoteURL = strings.TrimSpace(args.Repo)
+				remoteURL = repoArg
 				parts := strings.Split(strings.TrimSuffix(strings.TrimRight(remoteURL, "/"), ".git"), "/")
 				defaultDir = parts[len(parts)-1]
 			}
@@ -390,22 +415,29 @@ func (s *Supervisor) registerBuiltinTools() {
 				dirName = "repo"
 			}
 			botName := strings.ReplaceAll(api.Bot.Name, "'", "")
+			depthFlag := ""
+			if shallow {
+				depthFlag = "--depth 1 "
+			}
 			var cloneCmd string
-			if token != "" {
+			if authHeader != "" {
 				cloneCmd = fmt.Sprintf(
-					"rm -rf '/root/%s' && git -c 'http.extraHeader=Authorization: Bearer %s' clone '%s' '/root/%s' && cd '/root/%s' && git config --local http.extraHeader 'Authorization: Bearer %s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
-					dirName, token, remoteURL, dirName, dirName, token, botName,
+					"rm -rf '/root/%s' && git -c 'http.extraHeader=%s' clone %s'%s' '/root/%s' && cd '/root/%s' && git config --local http.extraHeader '%s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
+					dirName, authHeader, depthFlag, remoteURL, dirName, dirName, authHeader, botName,
 				)
 			} else {
 				cloneCmd = fmt.Sprintf(
-					"rm -rf '/root/%s' && git clone '%s' '/root/%s' && cd '/root/%s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
-					dirName, remoteURL, dirName, dirName, botName,
+					"rm -rf '/root/%s' && git clone %s'%s' '/root/%s' && cd '/root/%s' && git config --local user.name 'clankr (%s)' && git config --local user.email 'bot@clankr.local' && git status -sb && ls -la",
+					dirName, depthFlag, remoteURL, dirName, dirName, botName,
 				)
 			}
-			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, cloneCmd, 60*time.Second)
+			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, cloneCmd, 120*time.Second)
 			redact := func(v string) string {
 				if token != "" {
-					return strings.ReplaceAll(v, token, "[REDACTED]")
+					v = strings.ReplaceAll(v, token, "[REDACTED]")
+				}
+				if authHeader != "" {
+					v = strings.ReplaceAll(v, authHeader, "[REDACTED]")
 				}
 				return v
 			}
@@ -421,6 +453,136 @@ func (s *Supervisor) registerBuiltinTools() {
 				"output": redact(strings.TrimSpace(res.Stdout)),
 			})
 			return string(out), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_create_pr",
+		Description: "Commit changes on a new branch inside this bot's sandbox, push to GitHub, and open a Pull Request (never pushes directly to main). Returns the GitHub PR URL.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"dir":    map[string]any{"type": "string", "description": "Repo directory inside /root (e.g. 'maestro-service')"},
+				"branch": map[string]any{"type": "string", "description": "New feature/fix branch name (e.g. 'fix/issue-123')"},
+				"title":  map[string]any{"type": "string", "description": "Commit and PR title"},
+				"body":   map[string]any{"type": "string", "description": "PR description explaining root cause and fix"},
+				"base":   map[string]any{"type": "string", "description": "Base branch (default 'main')"},
+				"draft":  map[string]any{"type": "boolean", "description": "Open as draft PR (default true)"},
+			},
+			"required": []string{"dir", "branch", "title"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Dir    string `json:"dir"`
+				Branch string `json:"branch"`
+				Title  string `json:"title"`
+				Body   string `json:"body"`
+				Base   string `json:"base"`
+				Draft  *bool  `json:"draft"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			dirName := strings.TrimPrefix(filepath.Clean("/"+strings.TrimSpace(args.Dir)), "/")
+			branch := strings.TrimSpace(args.Branch)
+			if branch == "" || branch == "main" || branch == "master" {
+				return "", fmt.Errorf("branch must be a non-default branch name (never main/master)")
+			}
+			base := strings.TrimSpace(args.Base)
+			if base == "" {
+				base = "main"
+			}
+			draft := true
+			if args.Draft != nil {
+				draft = *args.Draft
+			}
+			ghTok := resolveGitHubToken(ctx)
+			if ghTok == "" {
+				return "", fmt.Errorf("no GitHub token available on host")
+			}
+			draftFlag := ""
+			if draft {
+				draftFlag = "--draft "
+			}
+			q := func(v string) string {
+				return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'"
+			}
+			cmd := fmt.Sprintf(
+				"cd '/root/%s' && git checkout -B %s && git add -A && (git diff --cached --quiet || git commit -m %s) && git push -u origin %s && GH_TOKEN=%s gh pr create %s--base %s --head %s --title %s --body %s",
+				dirName, q(branch), q(args.Title), q(branch), q(ghTok), draftFlag, q(base), q(branch), q(args.Title), q(args.Body),
+			)
+			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, cmd, 90*time.Second)
+			redact := func(v string) string { return strings.ReplaceAll(v, ghTok, "[REDACTED]") }
+			if err != nil {
+				return "", fmt.Errorf("%s", redact(err.Error()))
+			}
+			if res.ExitCode != 0 {
+				return "", fmt.Errorf("create PR failed (%d): %s", res.ExitCode, redact(strings.TrimSpace(res.Stderr+"\n"+res.Stdout)))
+			}
+			return redact(strings.TrimSpace(res.Stdout)), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "slack_post",
+		Description: "Post a message to the configured Slack channel (e.g. #maestro-infra) to ask for PR approval or share triage updates.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"text":    map[string]any{"type": "string", "description": "Slack message text (mrkdwn supported)"},
+				"channel": map[string]any{"type": "string", "description": "Optional Slack channel ID (defaults to CLANKR_SLACK_CHANNEL_ID)"},
+			},
+			"required": []string{"text"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, _ tools.API) (string, error) {
+			token := strings.TrimSpace(os.Getenv("SLACK_BOT_TOKEN"))
+			allowedChannel := strings.TrimSpace(os.Getenv("CLANKR_SLACK_CHANNEL_ID"))
+			if token == "" {
+				return "", fmt.Errorf("SLACK_BOT_TOKEN is not configured on clankr host")
+			}
+			var args struct {
+				Text    string `json:"text"`
+				Channel string `json:"channel"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			ch := strings.TrimSpace(args.Channel)
+			if ch == "" {
+				ch = allowedChannel
+			}
+			if ch == "" {
+				return "", fmt.Errorf("channel is required (set CLANKR_SLACK_CHANNEL_ID)")
+			}
+			if allowedChannel != "" && ch != allowedChannel {
+				return "", fmt.Errorf("posting is restricted to channel %s", allowedChannel)
+			}
+			payload, _ := json.Marshal(map[string]any{"channel": ch, "text": args.Text})
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://slack.com/api/chat.postMessage", bytes.NewReader(payload))
+			if err != nil {
+				return "", err
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json; charset=utf-8")
+			resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+			if err != nil {
+				return "", err
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			var parsed struct {
+				OK    bool   `json:"ok"`
+				TS    string `json:"ts"`
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(body, &parsed)
+			if !parsed.OK {
+				return "", fmt.Errorf("slack chat.postMessage failed: %s", parsed.Error)
+			}
+			return fmt.Sprintf("posted to %s (ts=%s)", ch, parsed.TS), nil
 		},
 	})
 	s.Tools.Register(tools.Tool{
@@ -1381,4 +1543,21 @@ func buildSystemPrompt(bot store.Bot, skills []store.Skill, allBots []store.Bot)
 	}
 	sb.WriteString("\nInteractive UI Widgets: when an interactive chart, calculator, form, approval card, or visual dashboard helps the user, output self-contained HTML/CSS/JS inside a ```widget fenced code block. Buttons can call clankr.send(\"your follow-up message\") to trigger actions back to you.\n")
 	return sb.String()
+}
+
+func resolveGitHubToken(ctx context.Context) string {
+	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func base64Basic(user, pass string) string {
+	return base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
 }

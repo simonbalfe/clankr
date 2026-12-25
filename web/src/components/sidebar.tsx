@@ -45,8 +45,8 @@ export function Sidebar({
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [repo, setRepo] = useState("");
-  const [provider, setProvider] = useState("openrouter");
-  const [model, setModel] = useState("anthropic/claude-sonnet-4");
+  const [provider, setProvider] = useState("agy");
+  const [model, setModel] = useState("gemini-4-neon-high");
   const [err, setErr] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {

@@ -385,7 +385,7 @@ func (s *Store) CreateBot(ctx context.Context, b Bot) (Bot, error) {
 		b.Provider = "agy"
 	}
 	if b.Model == "" {
-		b.Model = "gemini-4-neon-medium"
+		b.Model = "gemini-4-neon-high"
 	}
 	if b.Executor == "" {
 		b.Executor = "pi-acp"
