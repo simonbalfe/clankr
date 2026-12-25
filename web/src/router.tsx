@@ -187,6 +187,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 type="button"
                 variant="outline"
                 size="sm"
+                title="New thread"
                 onClick={() =>
                   navigate({
                     to: "/bots/$botId",
@@ -196,22 +197,24 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }
               >
                 <SquarePen className="h-3.5 w-3.5" />
-                <span>New</span>
+                {!showBrowser && <span>New</span>}
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
+                title="Compact context"
                 onClick={handleCompact}
                 disabled={!activeThreadId || compactThread.isPending}
               >
                 <Minimize2 className="h-3.5 w-3.5" />
-                <span>Compact</span>
+                {!showBrowser && <span>Compact</span>}
               </Button>
               <Button
                 type="button"
                 variant={mode === "traces" ? "default" : "outline"}
                 size="sm"
+                title="Traces"
                 onClick={() => {
                   if (mode === "traces") {
                     navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread } });
@@ -221,12 +224,13 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }}
               >
                 <Activity className="h-3.5 w-3.5" />
-                <span>Traces</span>
+                {!showBrowser && <span>Traces</span>}
               </Button>
               <Button
                 type="button"
                 variant={showBrowser ? "default" : "outline"}
                 size="sm"
+                title="Browser"
                 onClick={() => {
                   const next = !showBrowser;
                   setShowBrowser(next);
@@ -245,6 +249,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 type="button"
                 variant={showDetails ? "default" : "outline"}
                 size="sm"
+                title="Details"
                 onClick={() => {
                   setArtifact(null);
                   setShowBrowser(false);
@@ -258,7 +263,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Details</span>
+                {!showBrowser && <span>Details</span>}
               </Button>
             </div>
           )}

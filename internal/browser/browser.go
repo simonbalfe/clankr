@@ -170,13 +170,13 @@ async function run() {
   await send("Emulation.setDeviceMetricsOverride", {
     width: vpWidth,
     height: vpHeight,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: 2,
     mobile: false,
   });
 
   const captureFrame = async () => {
     const meta = await evalJS("({ url: location.href, title: document.title || '' })");
-    const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 65 });
+    const shot = await send("Page.captureScreenshot", { format: "png" });
     return {
       image_base64: shot.data,
       url: (meta && meta.url) || "",
@@ -709,9 +709,9 @@ func (r *RemoteCDPBrowser) Eval(ctx context.Context, _, expression string) (stri
 
 func (r *RemoteCDPBrowser) Screenshot(ctx context.Context, _ string, width, height int) (Frame, error) {
 	w, h := clampVP(width, height)
-	_, _ = r.callCDP(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})
+	_, _ = r.callCDP(ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": w, "height": h, "deviceScaleFactor": 2, "mobile": false})
 	meta, _ := r.Snapshot(ctx, "")
-	raw, err := r.callCDP(ctx, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 65})
+	raw, err := r.callCDP(ctx, "Page.captureScreenshot", map[string]any{"format": "png"})
 	if err != nil {
 		return Frame{}, err
 	}

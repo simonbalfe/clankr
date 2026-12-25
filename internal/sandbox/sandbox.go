@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const maxOutputBytes = 256 * 1024
+const maxOutputBytes = 2 * 1024 * 1024
 
 type ExecResult struct {
 	Stdout   string `json:"stdout"`

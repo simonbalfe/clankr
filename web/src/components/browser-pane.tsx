@@ -190,7 +190,7 @@ export function BrowserPane({
   }
 
   return (
-    <aside className="flex w-1/2 min-w-0 shrink-0 flex-col overflow-hidden border-l border-zinc-200 bg-white">
+    <aside className="flex flex-1 min-w-0 flex-col overflow-hidden border-l border-zinc-200 bg-white">
       <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5">
         <Globe className="h-4 w-4 shrink-0 text-zinc-500" />
         <form onSubmit={handleNavigate} className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -228,10 +228,10 @@ export function BrowserPane({
           <>
             <img
               ref={imgRef}
-              src={`data:image/jpeg;base64,${frame.image_base64}`}
+              src={`data:image/png;base64,${frame.image_base64}`}
               alt={frame.title || "Remote browser"}
               onClick={handleImageClick}
-              className="block h-full w-full cursor-pointer select-none object-fill"
+              className="block h-full w-full cursor-pointer select-none object-cover object-top"
               draggable={false}
             />
             {ripple && (
