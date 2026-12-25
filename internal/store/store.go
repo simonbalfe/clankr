@@ -259,6 +259,33 @@ func (s *Store) migrate() error {
 		raw_json TEXT NOT NULL DEFAULT '{}',
 		created_at INTEGER NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS webhooks (
+		id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL REFERENCES bots(id),
+		name TEXT NOT NULL,
+		secret TEXT NOT NULL,
+		prompt_template TEXT NOT NULL,
+		new_thread INTEGER NOT NULL DEFAULT 1,
+		thread_id TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		last_fired_at INTEGER NOT NULL DEFAULT 0,
+		fire_count INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS cron_jobs (
+		id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL REFERENCES bots(id),
+		name TEXT NOT NULL,
+		schedule TEXT NOT NULL,
+		prompt TEXT NOT NULL,
+		new_thread INTEGER NOT NULL DEFAULT 1,
+		thread_id TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		last_run_at INTEGER NOT NULL DEFAULT 0,
+		next_run_at INTEGER NOT NULL DEFAULT 0,
+		run_count INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL
+	);
 	CREATE TABLE IF NOT EXISTS telemetry_spans (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		bot_id TEXT NOT NULL,

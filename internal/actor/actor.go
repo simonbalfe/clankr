@@ -351,6 +351,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	for _, b := range bots {
 		s.Wake(b.ID)
 	}
+	s.startScheduler()
 	return nil
 }
 

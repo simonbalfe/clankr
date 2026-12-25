@@ -1,18 +1,28 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { Copy, Play, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import {
   qk,
+  useBotCrons,
   useBotRuns,
   useBotThreads,
+  useBotWebhooks,
+  useCreateCron,
+  useCreateWebhook,
+  useDeleteCron,
   useDeleteMCP,
   useDeleteSkill,
+  useDeleteWebhook,
   useKeyStatus,
   useMCPServers,
   useProviders,
+  useRunCronNow,
   useSaveKeys,
   useSkills,
+  useTestWebhook,
+  useToggleCron,
+  useToggleWebhook,
   useUpdateBot,
   useUpsertMCP,
   useUpsertSkill,
@@ -22,6 +32,7 @@ import {
   MODEL_SUGGESTIONS,
   PROVIDER_PRESETS,
   type Bot,
+  type CreatedWebhook,
   type DetailsTab,
   type LiveEvent,
   type ProviderStatus,
@@ -434,6 +445,214 @@ function RunsTab({
   );
 }
 
+function TriggersTab({ botId, onSelectThread }: { botId: string; onSelectThread: (tid: string) => void }) {
+  const { data: webhooks = [] } = useBotWebhooks(botId);
+  const { data: crons = [] } = useBotCrons(botId);
+  const createWebhook = useCreateWebhook(botId);
+  const toggleWebhook = useToggleWebhook(botId);
+  const deleteWebhook = useDeleteWebhook(botId);
+  const testWebhook = useTestWebhook(botId);
+  const createCron = useCreateCron(botId);
+  const toggleCron = useToggleCron(botId);
+  const deleteCron = useDeleteCron(botId);
+  const runCronNow = useRunCronNow(botId);
+
+  const [whName, setWhName] = useState("");
+  const [whTemplate, setWhTemplate] = useState("Handle incoming lead:\n\n{{payload}}");
+  const [whErr, setWhErr] = useState("");
+  const [justCreated, setJustCreated] = useState<CreatedWebhook | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const [cronName, setCronName] = useState("");
+  const [cronSchedule, setCronSchedule] = useState("0 9 * * 1-5");
+  const [cronPrompt, setCronPrompt] = useState("");
+  const [cronErr, setCronErr] = useState("");
+
+  async function handleCreateWebhook(e: React.FormEvent) {
+    e.preventDefault();
+    if (!whName.trim()) {
+      setWhErr("Enter a webhook name.");
+      return;
+    }
+    setWhErr("");
+    try {
+      const res = await createWebhook.mutateAsync({
+        name: whName.trim(),
+        prompt_template: whTemplate.trim(),
+        new_thread: true,
+      });
+      setWhName("");
+      setJustCreated(res);
+    } catch (err) {
+      setWhErr(err instanceof Error ? err.message : "Could not create webhook.");
+    }
+  }
+
+  async function handleCreateCron(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cronName.trim() || !cronSchedule.trim() || !cronPrompt.trim()) {
+      setCronErr("Enter name, schedule, and prompt.");
+      return;
+    }
+    setCronErr("");
+    try {
+      await createCron.mutateAsync({
+        name: cronName.trim(),
+        schedule: cronSchedule.trim(),
+        prompt: cronPrompt.trim(),
+        new_thread: true,
+      });
+      setCronName("");
+      setCronPrompt("");
+    } catch (err) {
+      setCronErr(err instanceof Error ? err.message : "Invalid schedule.");
+    }
+  }
+
+  const origin = window.location.origin.startsWith("http") ? window.location.origin : "http://127.0.0.1:8787";
+  const curlCmd = justCreated
+    ? `curl -X POST ${origin}${justCreated.path} -H "X-Webhook-Secret: ${justCreated.secret}" -H "Content-Type: application/json" -d '{"lead":"acme"}'`
+    : "";
+
+  return (
+    <>
+      <SectionLabel>Webhooks ({webhooks.length})</SectionLabel>
+      {justCreated && (
+        <div className="mb-2 space-y-1.5 rounded-md border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-emerald-900">Secret (shown once)</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                navigator.clipboard?.writeText(curlCmd);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              <Copy className="h-3 w-3" />
+              <span>{copied ? "Copied" : "Copy curl"}</span>
+            </Button>
+          </div>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded border border-emerald-200 bg-white p-2 font-mono text-[10.5px] text-zinc-800">
+            {curlCmd}
+          </pre>
+        </div>
+      )}
+      <div className="mb-2 space-y-1.5">
+        {webhooks.map((wh) => (
+          <div key={wh.id} className="space-y-1.5 rounded-md border border-zinc-200 bg-white p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-zinc-900">{wh.name}</div>
+                <div className="truncate font-mono text-[10.5px] text-zinc-500">
+                  /api/webhooks/{wh.id.slice(0, 8)} &middot; {wh.fire_count} runs
+                </div>
+              </div>
+              <Badge variant={wh.enabled ? "success" : "secondary"}>{wh.enabled ? "on" : "paused"}</Badge>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                onClick={async () => {
+                  const res = await testWebhook.mutateAsync(wh.id);
+                  if (res.thread_id) onSelectThread(res.thread_id);
+                }}
+              >
+                <Play className="h-3 w-3" />
+                <span>Test</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => toggleWebhook.mutate({ id: wh.id, enabled: !wh.enabled })}
+              >
+                {wh.enabled ? "Pause" : "Enable"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Delete ${wh.name}`}
+                onClick={() => deleteWebhook.mutate(wh.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-zinc-500" />
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <form onSubmit={handleCreateWebhook} className="space-y-2 rounded-md border border-zinc-200 bg-white p-3">
+        <Input placeholder="Name (e.g. hubspot-lead)" value={whName} onChange={(e) => setWhName(e.target.value)} />
+        <Textarea rows={2} placeholder="Prompt template with {{payload}}" value={whTemplate} onChange={(e) => setWhTemplate(e.target.value)} />
+        {whErr && <div className="text-[11px] font-medium text-red-600">{whErr}</div>}
+        <Button type="submit" className="w-full" disabled={createWebhook.isPending}>Create Webhook</Button>
+      </form>
+
+      <SectionLabel>Cron Schedules ({crons.length})</SectionLabel>
+      <div className="mb-2 space-y-1.5">
+        {crons.map((c) => (
+          <div key={c.id} className="space-y-1.5 rounded-md border border-zinc-200 bg-white p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-zinc-900">{c.name}</div>
+                <div className="truncate font-mono text-[10.5px] text-zinc-500">
+                  {c.schedule} &middot; {c.run_count} runs
+                </div>
+              </div>
+              <Badge variant={c.enabled ? "success" : "secondary"}>{c.enabled ? "on" : "paused"}</Badge>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                onClick={async () => {
+                  const res = await runCronNow.mutateAsync(c.id);
+                  if (res.thread_id) onSelectThread(res.thread_id);
+                }}
+              >
+                <Play className="h-3 w-3" />
+                <span>Run now</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => toggleCron.mutate({ id: c.id, enabled: !c.enabled })}
+              >
+                {c.enabled ? "Pause" : "Enable"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Delete ${c.name}`}
+                onClick={() => deleteCron.mutate(c.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-zinc-500" />
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <form onSubmit={handleCreateCron} className="space-y-2 rounded-md border border-zinc-200 bg-white p-3">
+        <Input placeholder="Name (e.g. morning-digest)" value={cronName} onChange={(e) => setCronName(e.target.value)} />
+        <Input placeholder="Schedule (e.g. every 15m or 0 9 * * 1-5)" value={cronSchedule} onChange={(e) => setCronSchedule(e.target.value)} />
+        <Textarea rows={2} placeholder="Prompt to run on schedule..." value={cronPrompt} onChange={(e) => setCronPrompt(e.target.value)} />
+        {cronErr && <div className="text-[11px] font-medium text-red-600">{cronErr}</div>}
+        <Button type="submit" className="w-full" disabled={createCron.isPending}>Add Cron Job</Button>
+      </form>
+    </>
+  );
+}
+
 export function DetailsDrawer({
   bot,
   tab,
@@ -450,16 +669,16 @@ export function DetailsDrawer({
   events: LiveEvent[];
 }) {
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-zinc-200 bg-zinc-50/70">
+    <aside className="flex w-[340px] shrink-0 flex-col border-l border-zinc-200 bg-zinc-50/70">
       <div className="flex h-14 shrink-0 items-center border-b border-zinc-200 px-3">
-        <div className="grid flex-1 grid-cols-4 gap-1 rounded-md border border-zinc-200 bg-zinc-100 p-0.5">
-          {(["bot", "auth", "tools", "runs"] as const).map((t) => (
+        <div className="grid flex-1 grid-cols-5 gap-1 rounded-md border border-zinc-200 bg-zinc-100 p-0.5">
+          {(["bot", "auth", "tools", "triggers", "runs"] as const).map((t) => (
             <button
               type="button"
               key={t}
               onClick={() => onTabChange(t)}
               className={cn(
-                "h-8 rounded-sm text-xs font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 cursor-pointer",
+                "h-8 rounded-sm text-[11px] font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 cursor-pointer",
                 tab === t ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
               )}
             >
@@ -473,6 +692,7 @@ export function DetailsDrawer({
         {tab === "bot" && <BotTab bot={bot} />}
         {tab === "auth" && <AuthTab />}
         {tab === "tools" && <ToolsTab />}
+        {tab === "triggers" && <TriggersTab botId={bot.id} onSelectThread={onSelectThread} />}
         {tab === "runs" && (
           <RunsTab botId={bot.id} threadId={threadId} onSelectThread={onSelectThread} events={events} />
         )}

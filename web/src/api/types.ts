@@ -111,7 +111,41 @@ export type ModelOption = {
   name: string;
 };
 
-export type DetailsTab = "bot" | "auth" | "tools" | "runs";
+export type Webhook = {
+  id: string;
+  bot_id: string;
+  name: string;
+  prompt_template: string;
+  new_thread: boolean;
+  thread_id: string;
+  enabled: boolean;
+  last_fired_at: number;
+  fire_count: number;
+  created_at: number;
+};
+
+export type CreatedWebhook = {
+  webhook: Webhook;
+  secret: string;
+  path: string;
+};
+
+export type CronJob = {
+  id: string;
+  bot_id: string;
+  name: string;
+  schedule: string;
+  prompt: string;
+  new_thread: boolean;
+  thread_id: string;
+  enabled: boolean;
+  last_run_at: number;
+  next_run_at: number;
+  run_count: number;
+  created_at: number;
+};
+
+export type DetailsTab = "bot" | "auth" | "tools" | "triggers" | "runs";
 
 export const EXECUTOR_PRESETS = ["pi-acp", "agy acp", "gemini --acp"] as const;
 

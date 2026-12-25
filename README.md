@@ -8,6 +8,7 @@ Durable AI agent runtime with SQLite-on-S3 state, built-in OpenTelemetry tracing
 - **S3-agnostic SQLite VFS (`internal/objvfs`):** Zero-CGO SQLite VFS with lazy 4 KB page caching and parallel flush to any S3-compatible bucket (R2, S3, MinIO). Falls back to local SQLite when no S3 env vars are set.
 - **Agnostic model & executor layer:** Direct HTTP streaming for OpenRouter, Gemini API, and OpenAI API, plus JSON-RPC 2.0 ACP executors (`pi-acp`, `agy acp`, `gemini --acp`).
 - **Shared MCP servers & skills:** Streamable-HTTP MCP tools and Markdown skills injected across both direct LLM and ACP runs.
+- **Webhooks & cron triggers:** Authenticated per-bot webhooks (`POST /api/webhooks/{id}` with `X-Webhook-Secret` / `Bearer`) and built-in cron schedules (`every 15m`, `0 9 * * 1-5`, `@daily`) with zero external deps.
 - **Built-in OpenTelemetry tracing:** Nested `gen_ai.*` spans (`invoke_agent`, `chat`, `execute_tool`, `acp.update`) stored in `telemetry.db` with a 3-column waterfall inspector.
 - **Single-binary desktop app:** Native macOS `.app` via Wails v2 + React, Tailwind v4, shadcn/ui, TanStack Query, and TanStack Router.
 

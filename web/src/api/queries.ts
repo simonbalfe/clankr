@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type {
   Bot,
+  CreatedWebhook,
+  CronJob,
   KeyStatus,
   LiveEvent,
   MCPServer,
@@ -14,6 +16,7 @@ import type {
   Thread,
   ThreadMessagesResponse,
   TraceSummary,
+  Webhook,
 } from "./types";
 
 export const qk = {
@@ -21,6 +24,8 @@ export const qk = {
   threads: (botId: string) => ["bots", botId, "threads"] as const,
   runs: (botId: string) => ["bots", botId, "runs"] as const,
   messages: (botId: string, threadId: string) => ["bots", botId, "threads", threadId, "messages"] as const,
+  webhooks: (botId: string) => ["bots", botId, "webhooks"] as const,
+  crons: (botId: string) => ["bots", botId, "crons"] as const,
   providers: ["providers"] as const,
   keys: ["settings", "keys"] as const,
   mcp: ["mcp-servers"] as const,
@@ -219,6 +224,100 @@ export function useDeleteSkill() {
     mutationFn: (name: string) =>
       api<void>(`/api/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.skills }),
+  });
+}
+
+export function useBotWebhooks(botId: string) {
+  return useQuery({
+    queryKey: qk.webhooks(botId),
+    queryFn: () => api<Webhook[]>(`/api/bots/${botId}/webhooks`),
+    enabled: Boolean(botId),
+  });
+}
+
+export function useCreateWebhook(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; prompt_template: string; new_thread: boolean }) =>
+      api<CreatedWebhook>(`/api/bots/${botId}/webhooks`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.webhooks(botId) }),
+  });
+}
+
+export function useToggleWebhook(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { id: string; enabled: boolean }) =>
+      api<Webhook>(`/api/webhooks/${body.id}`, { method: "PATCH", body: JSON.stringify({ enabled: body.enabled }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.webhooks(botId) }),
+  });
+}
+
+export function useDeleteWebhook(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/webhooks/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.webhooks(botId) }),
+  });
+}
+
+export function useTestWebhook(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ request_id: string; thread_id: string }>(`/api/webhooks/${id}/test`, { method: "POST", body: "{}" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.webhooks(botId) });
+      qc.invalidateQueries({ queryKey: qk.runs(botId) });
+      qc.invalidateQueries({ queryKey: qk.threads(botId) });
+    },
+  });
+}
+
+export function useBotCrons(botId: string) {
+  return useQuery({
+    queryKey: qk.crons(botId),
+    queryFn: () => api<CronJob[]>(`/api/bots/${botId}/crons`),
+    enabled: Boolean(botId),
+  });
+}
+
+export function useCreateCron(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; schedule: string; prompt: string; new_thread: boolean }) =>
+      api<CronJob>(`/api/bots/${botId}/crons`, { method: "POST", body: JSON.stringify(body) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.crons(botId) }),
+  });
+}
+
+export function useToggleCron(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { id: string; enabled: boolean }) =>
+      api<CronJob>(`/api/crons/${body.id}`, { method: "PATCH", body: JSON.stringify({ enabled: body.enabled }) }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.crons(botId) }),
+  });
+}
+
+export function useDeleteCron(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/crons/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.crons(botId) }),
+  });
+}
+
+export function useRunCronNow(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ request_id: string; thread_id: string }>(`/api/crons/${id}/run`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.crons(botId) });
+      qc.invalidateQueries({ queryKey: qk.runs(botId) });
+      qc.invalidateQueries({ queryKey: qk.threads(botId) });
+    },
   });
 }
 

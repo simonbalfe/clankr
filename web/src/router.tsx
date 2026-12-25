@@ -36,7 +36,7 @@ function parseBotSearch(raw: Record<string, unknown>): BotSearch {
   return {
     thread: typeof raw.thread === "string" ? raw.thread : undefined,
     details: raw.details === true || raw.details === "true" ? true : undefined,
-    tab: tab === "bot" || tab === "auth" || tab === "tools" || tab === "runs" ? tab : undefined,
+    tab: tab === "bot" || tab === "auth" || tab === "tools" || tab === "triggers" || tab === "runs" ? tab : undefined,
   };
 }
 

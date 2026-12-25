@@ -52,6 +52,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/bots/{id}/threads/{tid}/messages", s.handleListMessages)
 	mux.HandleFunc("POST /api/bots/{id}/threads/{tid}/compact", s.handleCompact)
 	mux.HandleFunc("GET /api/bots/{id}/events", s.handleEvents)
+	mux.HandleFunc("GET /api/bots/{id}/webhooks", s.handleListWebhooks)
+	mux.HandleFunc("POST /api/bots/{id}/webhooks", s.handleCreateWebhook)
+	mux.HandleFunc("PATCH /api/webhooks/{id}", s.handleUpdateWebhook)
+	mux.HandleFunc("DELETE /api/webhooks/{id}", s.handleDeleteWebhook)
+	mux.HandleFunc("POST /api/webhooks/{id}", s.handleFireWebhook)
+	mux.HandleFunc("POST /api/webhooks/{id}/test", s.handleTestWebhook)
+	mux.HandleFunc("GET /api/bots/{id}/crons", s.handleListCrons)
+	mux.HandleFunc("POST /api/bots/{id}/crons", s.handleCreateCron)
+	mux.HandleFunc("PATCH /api/crons/{id}", s.handleUpdateCron)
+	mux.HandleFunc("DELETE /api/crons/{id}", s.handleDeleteCron)
+	mux.HandleFunc("POST /api/crons/{id}/run", s.handleRunCronNow)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))
@@ -71,7 +82,7 @@ func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Webhook-Secret")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
