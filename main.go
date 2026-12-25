@@ -63,7 +63,7 @@ func main() {
 			TitleBar: mac.TitleBarDefault(),
 			About: &mac.AboutInfo{
 				Title:   "clankr",
-				Message: "Durable Go agent runtime",
+				Message: "Durable AI agent runtime",
 			},
 		},
 	})

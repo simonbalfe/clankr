@@ -1,6 +1,6 @@
 # clankr
 
-Lightweight, durable Go agent actor runtime backed by SQLite over an S3-compatible VFS, with an embedded React UI and native macOS desktop app via Wails.
+Durable AI agent runtime with SQLite-on-S3 state, built-in OpenTelemetry tracing, shared MCP tools and skills, and a native desktop app.
 
 ## Features
 
