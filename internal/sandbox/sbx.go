@@ -21,6 +21,10 @@ type Previewer interface {
 	Preview(ctx context.Context, botID string, port int) (string, error)
 }
 
+type Detacher interface {
+	ExecDetached(ctx context.Context, botID, command string) (string, error)
+}
+
 type SBXProvider struct {
 	BaseURL    string
 	APIKey     string
@@ -297,6 +301,36 @@ func (s *SBXProvider) ListFiles(botID, workdir, relPath string) ([]string, error
 		}
 	}
 	return lines, nil
+}
+
+func (s *SBXProvider) ExecDetached(ctx context.Context, botID, command string) (string, error) {
+	if strings.TrimSpace(command) == "" {
+		return "", fmt.Errorf("command is required")
+	}
+	id, err := s.ensureSandbox(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	resp, err := s.doJSON(ctx, http.MethodPost, "/v1/sandboxes/"+id+"/exec", map[string]any{
+		"cmd":    []string{"sh", "-lc", command},
+		"cwd":    "/root",
+		"detach": true,
+	})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("sbx detached exec failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &out); err == nil && out.ID != "" {
+		return out.ID, nil
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func (s *SBXProvider) Preview(ctx context.Context, botID string, port int) (string, error) {

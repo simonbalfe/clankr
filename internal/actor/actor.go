@@ -129,12 +129,13 @@ func (s *Supervisor) SyncMCPTools(ctx context.Context) int {
 func (s *Supervisor) registerBuiltinTools() {
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_exec",
-		Description: "Run a shell or Python command inside this bot's isolated Docker sandbox container (/workspace, zero host secrets).",
+		Description: "Run a shell command inside this bot's isolated sandbox (zero host secrets). Set background=true to start a long-running server before calling sandbox_preview.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"command":         map[string]any{"type": "string"},
 				"timeout_seconds": map[string]any{"type": "integer"},
+				"background":      map[string]any{"type": "boolean", "description": "Set true to run detached in the background so web servers stay alive after exec returns."},
 			},
 			"required": []string{"command"},
 		},
@@ -146,9 +147,20 @@ func (s *Supervisor) registerBuiltinTools() {
 			var args struct {
 				Command        string `json:"command"`
 				TimeoutSeconds int    `json:"timeout_seconds"`
+				Background     bool   `json:"background"`
 			}
 			if err := json.Unmarshal(raw, &args); err != nil {
 				return "", err
+			}
+			if args.Background {
+				if d, ok := s.Sandbox.(sandbox.Detacher); ok {
+					execID, err := d.ExecDetached(ctx, api.Bot.ID, args.Command)
+					if err != nil {
+						return "", err
+					}
+					b, _ := json.Marshal(map[string]any{"detached": true, "exec_id": execID})
+					return string(b), nil
+				}
 			}
 			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, args.Command, time.Duration(args.TimeoutSeconds)*time.Second)
 			if err != nil {
@@ -239,7 +251,7 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_preview",
-		Description: "Expose a temporary preview URL for a web app running on a port inside this bot's Firecracker microVM sandbox (sbx).",
+		Description: "Expose a temporary preview URL for a web app listening on a port inside this bot's Firecracker microVM sandbox (sbx). Start the server with sandbox_exec(..., background=true) first so it stays running.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
