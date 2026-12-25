@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -112,7 +113,12 @@ type InboxMessage struct {
 }
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	basePath  string
+	isVFS     bool
+	memPrefix string
+	actorsMu  sync.Mutex
+	actors    map[string]*actorHandle
 }
 
 func Open(path string) (*Store, error) {
@@ -133,7 +139,13 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	s := &Store{db: db}
+	s := &Store{
+		db:        db,
+		basePath:  path,
+		isVFS:     isVFS,
+		memPrefix: strings.ReplaceAll(uuid.NewString(), "-", ""),
+		actors:    make(map[string]*actorHandle),
+	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -142,6 +154,16 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.actorsMu.Lock()
+	handles := make([]*actorHandle, 0, len(s.actors))
+	for id, h := range s.actors {
+		handles = append(handles, h)
+		delete(s.actors, id)
+	}
+	s.actorsMu.Unlock()
+	for _, h := range handles {
+		_ = h.db.Close()
+	}
 	return s.db.Close()
 }
 
@@ -285,6 +307,18 @@ func (s *Store) migrate() error {
 		next_run_at INTEGER NOT NULL DEFAULT 0,
 		run_count INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS thread_index (
+		thread_id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS run_index (
+		request_id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS task_index (
+		task_id TEXT PRIMARY KEY,
+		bot_id TEXT NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS telemetry_spans (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -573,11 +607,16 @@ func (s *Store) UpdateBotMemory(ctx context.Context, botID, memory string) error
 }
 
 func (s *Store) EnsureThread(ctx context.Context, botID, threadID, title string) (Thread, error) {
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return Thread{}, err
+	}
 	if threadID != "" {
 		var t Thread
-		err := s.db.QueryRowContext(ctx, `SELECT id, bot_id, title, created_at FROM threads WHERE id = ?`, threadID).
+		err := adb.QueryRowContext(ctx, `SELECT id, bot_id, title, created_at FROM threads WHERE id = ?`, threadID).
 			Scan(&t.ID, &t.BotID, &t.Title, &t.CreatedAt)
 		if err == nil {
+			s.indexThread(ctx, t.ID, botID)
 			return t, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -587,8 +626,11 @@ func (s *Store) EnsureThread(ctx context.Context, botID, threadID, title string)
 		threadID = uuid.NewString()
 	}
 	t := Thread{ID: threadID, BotID: botID, Title: title, CreatedAt: time.Now().UnixMilli()}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO threads (id, bot_id, title, created_at) VALUES (?, ?, ?, ?)`,
+	_, err = adb.ExecContext(ctx, `INSERT INTO threads (id, bot_id, title, created_at) VALUES (?, ?, ?, ?)`,
 		t.ID, t.BotID, t.Title, t.CreatedAt)
+	if err == nil {
+		s.indexThread(ctx, t.ID, botID)
+	}
 	return t, err
 }
 
@@ -607,12 +649,16 @@ func (s *Store) SubmitRun(ctx context.Context, r Run) (Run, bool, error) {
 	if err != nil {
 		return Run{}, false, err
 	}
+	adb, err := s.actorDB(r.BotID)
+	if err != nil {
+		return Run{}, false, err
+	}
 	now := time.Now().UnixMilli()
 	r.ThreadID = t.ID
 	r.Status = "queued"
 	r.CreatedAt = now
 	r.UpdatedAt = now
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return Run{}, false, err
 	}
@@ -634,12 +680,21 @@ func (s *Store) SubmitRun(ctx context.Context, r Run) (Run, bool, error) {
 	if err := tx.Commit(); err != nil {
 		return Run{}, false, err
 	}
+	s.indexRun(ctx, r.RequestID, r.BotID)
 	return r, true, nil
 }
 
 func (s *Store) GetRun(ctx context.Context, requestID string) (Run, error) {
+	botID, err := s.botForRun(ctx, requestID)
+	if err != nil {
+		return Run{}, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return Run{}, err
+	}
 	var r Run
-	err := s.db.QueryRowContext(ctx, `
+	err = adb.QueryRowContext(ctx, `
 		SELECT request_id, bot_id, thread_id, prompt, status, final_answer, error, trace_id, parent_span_id, created_at, updated_at
 		FROM runs WHERE request_id = ?`, requestID,
 	).Scan(&r.RequestID, &r.BotID, &r.ThreadID, &r.Prompt, &r.Status, &r.FinalAnswer, &r.Error, &r.TraceID, &r.ParentSpanID, &r.CreatedAt, &r.UpdatedAt)
@@ -647,7 +702,11 @@ func (s *Store) GetRun(ctx context.Context, requestID string) (Run, error) {
 }
 
 func (s *Store) ClaimNextRun(ctx context.Context, botID string) (*Run, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -677,7 +736,15 @@ func (s *Store) ClaimNextRun(ctx context.Context, botID string) (*Run, error) {
 }
 
 func (s *Store) CompleteRun(ctx context.Context, requestID, status, finalAnswer, errMsg string) error {
-	_, err := s.db.ExecContext(ctx, `
+	botID, err := s.botForRun(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return err
+	}
+	_, err = adb.ExecContext(ctx, `
 		UPDATE runs SET status = ?, final_answer = ?, error = ?, updated_at = ?
 		WHERE request_id = ?`,
 		status, finalAnswer, errMsg, time.Now().UnixMilli(), requestID,
@@ -686,13 +753,17 @@ func (s *Store) CompleteRun(ctx context.Context, requestID, status, finalAnswer,
 }
 
 func (s *Store) SaveAssistantTurn(ctx context.Context, run Run, content string, calls []ToolCall, tasks []ToolTask) error {
+	adb, err := s.actorDB(run.BotID)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	rawCalls, err := json.Marshal(calls)
 	if err != nil {
 		return err
 	}
 	tokens := EstimateTokens(content) + EstimateTokens(string(rawCalls))
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -704,6 +775,7 @@ func (s *Store) SaveAssistantTurn(ctx context.Context, run Run, content string, 
 	); err != nil {
 		return err
 	}
+	var taskIDs []string
 	for _, t := range tasks {
 		if t.ID == "" {
 			t.ID = uuid.NewString()
@@ -716,12 +788,27 @@ func (s *Store) SaveAssistantTurn(ctx context.Context, run Run, content string, 
 		); err != nil {
 			return err
 		}
+		taskIDs = append(taskIDs, t.ID)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, tid := range taskIDs {
+		s.indexTask(ctx, tid, run.BotID)
+	}
+	return nil
 }
 
 func (s *Store) ListRunToolTasks(ctx context.Context, runID string) ([]ToolTask, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	botID, err := s.botForRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := adb.QueryContext(ctx, `
 		SELECT id, run_id, thread_id, bot_id, tool_call_id, tool_name, args_json, replay_policy, status, result, error, session_file, pid, attempts, created_at, updated_at
 		FROM tool_tasks WHERE run_id = ? ORDER BY created_at ASC`, runID)
 	if err != nil {
@@ -740,18 +827,38 @@ func (s *Store) ListRunToolTasks(ctx context.Context, runID string) ([]ToolTask,
 }
 
 func (s *Store) StartToolTask(ctx context.Context, taskID string, pid int) error {
-	_, err := s.db.ExecContext(ctx, `
+	botID, err := s.botForTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return err
+	}
+	_, err = adb.ExecContext(ctx, `
 		UPDATE tool_tasks SET status = 'running', pid = ?, attempts = attempts + 1, updated_at = ?
 		WHERE id = ?`, pid, time.Now().UnixMilli(), taskID)
 	return err
 }
 
 func (s *Store) SetToolTaskPID(ctx context.Context, taskID string, pid int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE tool_tasks SET pid = ?, updated_at = ? WHERE id = ?`, pid, time.Now().UnixMilli(), taskID)
+	botID, err := s.botForTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return err
+	}
+	_, err = adb.ExecContext(ctx, `UPDATE tool_tasks SET pid = ?, updated_at = ? WHERE id = ?`, pid, time.Now().UnixMilli(), taskID)
 	return err
 }
 
 func (s *Store) CompleteToolTask(ctx context.Context, t ToolTask, result, errMsg string) error {
+	adb, err := s.actorDB(t.BotID)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UnixMilli()
 	status := "done"
 	msgContent := result
@@ -759,7 +866,7 @@ func (s *Store) CompleteToolTask(ctx context.Context, t ToolTask, result, errMsg
 		status = "failed"
 		msgContent = "error: " + errMsg
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -780,46 +887,77 @@ func (s *Store) CompleteToolTask(ctx context.Context, t ToolTask, result, errMsg
 }
 
 func (s *Store) RecoverInterrupted(ctx context.Context) (replayed int64, paused int64, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT bot_id FROM run_index`)
+	if err != nil {
+		return 0, 0, err
+	}
+	var botIDs []string
+	for rows.Next() {
+		var bid string
+		if err := rows.Scan(&bid); err == nil && bid != "" {
+			botIDs = append(botIDs, bid)
+		}
+	}
+	rows.Close()
 	now := time.Now().UnixMilli()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer tx.Rollback()
-	res1, err := tx.ExecContext(ctx, `
-		UPDATE tool_tasks SET status = 'pending', pid = 0, updated_at = ?
-		WHERE status = 'running' AND replay_policy = 'safe'`, now)
-	if err != nil {
-		return 0, 0, err
-	}
-	replayed, _ = res1.RowsAffected()
+	for _, botID := range botIDs {
+		adb, err := s.actorDB(botID)
+		if err != nil {
+			continue
+		}
+		tx, err := adb.BeginTx(ctx, nil)
+		if err != nil {
+			continue
+		}
+		res1, err := tx.ExecContext(ctx, `
+			UPDATE tool_tasks SET status = 'pending', pid = 0, updated_at = ?
+			WHERE status = 'running' AND replay_policy = 'safe'`, now)
+		if err != nil {
+			_ = tx.Rollback()
+			continue
+		}
+		n1, _ := res1.RowsAffected()
+		replayed += n1
 
-	res2, err := tx.ExecContext(ctx, `
-		UPDATE tool_tasks SET status = 'needs_human', pid = 0, error = 'interrupted non-replayable tool call', updated_at = ?
-		WHERE status = 'running' AND replay_policy != 'safe'`, now)
-	if err != nil {
-		return 0, 0, err
-	}
-	paused, _ = res2.RowsAffected()
+		res2, err := tx.ExecContext(ctx, `
+			UPDATE tool_tasks SET status = 'needs_human', pid = 0, error = 'interrupted non-replayable tool call', updated_at = ?
+			WHERE status = 'running' AND replay_policy != 'safe'`, now)
+		if err != nil {
+			_ = tx.Rollback()
+			continue
+		}
+		n2, _ := res2.RowsAffected()
+		paused += n2
 
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE runs SET status = 'needs_human', updated_at = ?
-		WHERE request_id IN (SELECT run_id FROM tool_tasks WHERE status = 'needs_human')`, now); err != nil {
-		return 0, 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE runs SET status = 'queued', updated_at = ?
-		WHERE status = 'running'`, now); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, err
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE runs SET status = 'needs_human', updated_at = ?
+			WHERE request_id IN (SELECT run_id FROM tool_tasks WHERE status = 'needs_human')`, now)
+		_, _ = tx.ExecContext(ctx, `
+			UPDATE runs SET status = 'queued', updated_at = ?
+			WHERE status = 'running'`, now)
+		_ = tx.Commit()
+		var activeRuns int
+		_ = adb.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')`).Scan(&activeRuns)
+		if activeRuns == 0 {
+			_ = s.SleepActor(botID)
+		}
 	}
 	return replayed, paused, nil
 }
 
 func (s *Store) ListMessages(ctx context.Context, threadID string) ([]Message, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	botID, err := s.botForThread(ctx, threadID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := adb.QueryContext(ctx, `
 		SELECT id, thread_id, run_id, role, content, tool_calls_json, tool_call_id, tokens, created_at
 		FROM messages WHERE thread_id = ? ORDER BY id ASC`, threadID)
 	if err != nil {
@@ -842,8 +980,19 @@ func (s *Store) ListMessages(ctx context.Context, threadID string) ([]Message, e
 }
 
 func (s *Store) LatestCompaction(ctx context.Context, threadID string) (*Compaction, error) {
+	botID, err := s.botForThread(ctx, threadID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
 	var c Compaction
-	err := s.db.QueryRowContext(ctx, `
+	err = adb.QueryRowContext(ctx, `
 		SELECT id, thread_id, summary, first_kept_message_id, created_at
 		FROM compactions WHERE thread_id = ? ORDER BY id DESC LIMIT 1`, threadID,
 	).Scan(&c.ID, &c.ThreadID, &c.Summary, &c.FirstKeptMessageID, &c.CreatedAt)
@@ -857,8 +1006,16 @@ func (s *Store) LatestCompaction(ctx context.Context, threadID string) (*Compact
 }
 
 func (s *Store) SaveCompaction(ctx context.Context, threadID, summary string, firstKeptID int64) (Compaction, error) {
+	botID, err := s.botForThread(ctx, threadID)
+	if err != nil {
+		return Compaction{}, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return Compaction{}, err
+	}
 	now := time.Now().UnixMilli()
-	res, err := s.db.ExecContext(ctx, `
+	res, err := adb.ExecContext(ctx, `
 		INSERT INTO compactions (thread_id, summary, first_kept_message_id, created_at)
 		VALUES (?, ?, ?, ?)`, threadID, summary, firstKeptID, now)
 	if err != nil {
@@ -869,6 +1026,10 @@ func (s *Store) SaveCompaction(ctx context.Context, threadID, summary string, fi
 }
 
 func (s *Store) EnqueueInbox(ctx context.Context, m InboxMessage) (InboxMessage, bool, error) {
+	adb, err := s.actorDB(m.ToBotID)
+	if err != nil {
+		return InboxMessage{}, false, err
+	}
 	if m.ID == "" {
 		m.ID = uuid.NewString()
 	}
@@ -877,7 +1038,7 @@ func (s *Store) EnqueueInbox(ctx context.Context, m InboxMessage) (InboxMessage,
 	}
 	m.Status = "pending"
 	m.CreatedAt = time.Now().UnixMilli()
-	res, err := s.db.ExecContext(ctx, `
+	res, err := adb.ExecContext(ctx, `
 		INSERT OR IGNORE INTO inbox (id, idempotency_key, to_bot_id, from_bot_id, thread_id, body, trace_id, parent_span_id, status, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
 		m.ID, m.IdempotencyKey, m.ToBotID, m.FromBotID, m.ThreadID, m.Body, m.TraceID, m.ParentSpanID, m.CreatedAt)
@@ -889,7 +1050,11 @@ func (s *Store) EnqueueInbox(ctx context.Context, m InboxMessage) (InboxMessage,
 }
 
 func (s *Store) ClaimNextInbox(ctx context.Context, botID string) (*InboxMessage, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -917,7 +1082,11 @@ func (s *Store) ClaimNextInbox(ctx context.Context, botID string) (*InboxMessage
 }
 
 func (s *Store) ListThreads(ctx context.Context, botID string) ([]Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, bot_id, title, created_at FROM threads WHERE bot_id = ? ORDER BY created_at DESC`, botID)
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := adb.QueryContext(ctx, `SELECT id, bot_id, title, created_at FROM threads WHERE bot_id = ? ORDER BY created_at DESC`, botID)
 	if err != nil {
 		return nil, err
 	}
@@ -934,7 +1103,11 @@ func (s *Store) ListThreads(ctx context.Context, botID string) ([]Thread, error)
 }
 
 func (s *Store) ListBotRuns(ctx context.Context, botID string) ([]Run, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := adb.QueryContext(ctx, `
 		SELECT request_id, bot_id, thread_id, prompt, status, final_answer, error, trace_id, parent_span_id, created_at, updated_at
 		FROM runs WHERE bot_id = ? ORDER BY created_at DESC LIMIT 30`, botID)
 	if err != nil {
@@ -953,13 +1126,21 @@ func (s *Store) ListBotRuns(ctx context.Context, botID string) ([]Run, error) {
 }
 
 func (s *Store) ApproveToolTask(ctx context.Context, taskID string) (string, error) {
-	var runID, botID string
-	err := s.db.QueryRowContext(ctx, `SELECT run_id, bot_id FROM tool_tasks WHERE id = ?`, taskID).Scan(&runID, &botID)
+	botID, err := s.botForTask(ctx, taskID)
+	if err != nil {
+		return "", err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return "", err
+	}
+	var runID string
+	err = adb.QueryRowContext(ctx, `SELECT run_id FROM tool_tasks WHERE id = ?`, taskID).Scan(&runID)
 	if err != nil {
 		return "", err
 	}
 	now := time.Now().UnixMilli()
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := adb.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
@@ -988,7 +1169,11 @@ type ACPEvent struct {
 }
 
 func (s *Store) AppendACPEvent(ctx context.Context, ev ACPEvent) error {
-	_, err := s.db.ExecContext(ctx, `
+	adb, err := s.actorDB(ev.BotID)
+	if err != nil {
+		return err
+	}
+	_, err = adb.ExecContext(ctx, `
 		INSERT INTO acp_events (task_id, bot_id, session_id, kind, text, raw_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		ev.TaskID, ev.BotID, ev.SessionID, ev.Kind, ev.Text, ev.RawJSON, time.Now().UnixMilli(),
@@ -997,7 +1182,15 @@ func (s *Store) AppendACPEvent(ctx context.Context, ev ACPEvent) error {
 }
 
 func (s *Store) ListACPEvents(ctx context.Context, taskID string) ([]ACPEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	botID, err := s.botForTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := adb.QueryContext(ctx, `
 		SELECT id, task_id, bot_id, session_id, kind, text, raw_json, created_at
 		FROM acp_events WHERE task_id = ? ORDER BY id ASC`, taskID)
 	if err != nil {

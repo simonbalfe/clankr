@@ -4,7 +4,7 @@ Durable AI agent runtime with SQLite-on-S3 state, built-in OpenTelemetry tracing
 
 ## Features
 
-- **Durable actors in pure Go:** One goroutine per bot with persistent threads, token compaction, memory, and subagent spawning (`spawn_subagent`).
+- **Per-actor SQLite isolation & idle sleep:** Each bot gets its own isolated SQLite database (`actors/<bot_id>.db` on S3/R2 or `actors/<bot_id>.sqlite` locally), wakes lazily on demand, and sleeps back to 0 goroutines and 0 open DB handles after idle timeout.
 - **S3-agnostic SQLite VFS (`internal/objvfs`):** Zero-CGO SQLite VFS with lazy 4 KB page caching and parallel flush to any S3-compatible bucket (R2, S3, MinIO). Falls back to local SQLite when no S3 env vars are set.
 - **Agnostic model & executor layer:** Direct HTTP streaming for OpenRouter, Gemini API, and OpenAI API, plus JSON-RPC 2.0 ACP executors (`pi-acp`, `agy acp`, `gemini --acp`).
 - **Shared MCP servers & skills:** Streamable-HTTP MCP tools and Markdown skills injected across both direct LLM and ACP runs.

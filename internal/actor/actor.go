@@ -30,9 +30,10 @@ type Supervisor struct {
 	Tracer     *trace.Tracer
 	Tools      *tools.Registry
 	MCP        *mcp.Client
-	LLM        llm.Client
-	Executor   executor.Runner
-	SessionDir string
+	LLM         llm.Client
+	Executor    executor.Runner
+	SessionDir  string
+	IdleTimeout time.Duration
 
 	mu     sync.Mutex
 	actors map[string]*botActor
@@ -53,10 +54,11 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 		Store:      st,
 		Tools:      tools.NewRegistry(),
 		MCP:        mcp.NewClient(),
-		LLM:        client,
-		Executor:   runner,
-		SessionDir: sessionDir,
-		actors:     make(map[string]*botActor),
+		LLM:         client,
+		Executor:    runner,
+		SessionDir:  sessionDir,
+		IdleTimeout: 5 * time.Minute,
+		actors:      make(map[string]*botActor),
 		subs:       make(map[string]map[chan Event]struct{}),
 		ctx:        ctx,
 		cancel:     cancel,
@@ -349,10 +351,25 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		return err
 	}
 	for _, b := range bots {
-		s.Wake(b.ID)
+		if s.Store.IsActorDBOpen(b.ID) {
+			s.Wake(b.ID)
+		}
 	}
 	s.startScheduler()
 	return nil
+}
+
+func (s *Supervisor) IsAwake(botID string) bool {
+	s.mu.Lock()
+	_, ok := s.actors[botID]
+	s.mu.Unlock()
+	return ok
+}
+
+func (s *Supervisor) AwakeCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.actors)
 }
 
 func (s *Supervisor) Stop() {
@@ -415,12 +432,39 @@ func (s *Supervisor) Submit(ctx context.Context, r store.Run) (store.Run, bool, 
 
 func (s *Supervisor) runActor(a *botActor) {
 	defer s.wg.Done()
+	idle := s.IdleTimeout
+	if idle <= 0 {
+		idle = 5 * time.Minute
+	}
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
 	for {
 		s.drainBot(a.botID)
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(idle)
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-a.wake:
+		case <-timer.C:
+			s.mu.Lock()
+			select {
+			case <-a.wake:
+				s.mu.Unlock()
+				continue
+			default:
+				if s.actors[a.botID] == a {
+					delete(s.actors, a.botID)
+				}
+				s.mu.Unlock()
+			}
+			_ = s.Store.SleepActor(a.botID)
+			return
 		}
 	}
 }
