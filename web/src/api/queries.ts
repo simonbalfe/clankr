@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type {
   Bot,
@@ -38,6 +38,23 @@ export const qk = {
   rooms: ["rooms"] as const,
   roomMessages: (roomId: string) => ["rooms", roomId, "messages"] as const,
 };
+
+export async function prefetchBot(qc: QueryClient, botId: string) {
+  if (!botId) return;
+  const threads = await qc.fetchQuery({
+    queryKey: qk.threads(botId),
+    queryFn: () => api<Thread[]>(`/api/bots/${botId}/threads`),
+    staleTime: 5 * 60_000,
+  });
+  const firstThread = threads[0]?.id;
+  if (firstThread) {
+    void qc.prefetchQuery({
+      queryKey: qk.messages(botId, firstThread),
+      queryFn: () => api<ThreadMessagesResponse>(`/api/bots/${botId}/threads/${firstThread}/messages`),
+      staleTime: 5 * 60_000,
+    });
+  }
+}
 
 export function useBots() {
   return useQuery({

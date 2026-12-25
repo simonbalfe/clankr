@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Hash, Plus, SquareTerminal, X } from "lucide-react";
-import { useBots, useCreateBot, useCreateRoom, useRooms } from "../api/queries";
+import { prefetchBot, useBots, useCreateBot, useCreateRoom, useRooms } from "../api/queries";
 import { EXECUTOR_PRESETS, MODEL_SUGGESTIONS, PROVIDER_PRESETS } from "../api/types";
 import { cn } from "../lib/utils";
 import { BotMark, ModelPicker } from "./shared";
@@ -20,6 +21,7 @@ export function Sidebar({
   showNewBot: boolean;
   setShowNewBot: (open: boolean) => void;
 }) {
+  const qc = useQueryClient();
   const { data: bots = [] } = useBots();
   const { data: rooms = [] } = useRooms();
   const createBot = useCreateBot();
@@ -151,6 +153,8 @@ export function Sidebar({
               key={b.id}
               to="/bots/$botId"
               params={{ botId: b.id }}
+              onMouseEnter={() => void prefetchBot(qc, b.id)}
+              onFocus={() => void prefetchBot(qc, b.id)}
               className={cn(
                 "flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900",
                 active ? "bg-zinc-200/80 text-zinc-950" : "text-zinc-700 hover:bg-zinc-100"
