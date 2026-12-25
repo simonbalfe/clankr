@@ -174,7 +174,7 @@ async function run() {
 
   const captureFrame = async () => {
     const meta = await evalJS("({ url: location.href, title: document.title || '' })");
-    const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 72 });
+    const shot = await send("Page.captureScreenshot", { format: "jpeg", quality: 55 });
     return {
       image_base64: shot.data,
       url: (meta && meta.url) || "",
