@@ -21,7 +21,7 @@ import {
 } from "./api/queries";
 import type { DetailsTab } from "./api/types";
 import { BrowserPane } from "./components/browser-pane";
-import { ChatView } from "./components/chat-view";
+import { ChatView, type ChatViewMode } from "./components/chat-view";
 import { DetailsDrawer } from "./components/details-drawer";
 import { RoomView } from "./components/room-view";
 import { BotMark } from "./components/shared";
@@ -104,6 +104,18 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
   const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
   const [showBrowser, setShowBrowser] = useState(false);
+  const [viewMode, setViewMode] = useState<ChatViewMode>(() =>
+    localStorage.getItem(`clankr-view-${botId}`) === "activity" ? "activity" : "chat"
+  );
+
+  useEffect(() => {
+    setViewMode(localStorage.getItem(`clankr-view-${botId}`) === "activity" ? "activity" : "chat");
+  }, [botId]);
+
+  function changeViewMode(next: ChatViewMode) {
+    setViewMode(next);
+    localStorage.setItem(`clankr-view-${botId}`, next);
+  }
 
   useEffect(() => {
     setArtifact(null);
@@ -183,6 +195,28 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
 
           {bot && (
             <div className="flex shrink-0 items-center gap-1.5">
+              {mode === "chat" && (
+                <div className="inline-flex h-8 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode("chat")}
+                    className={`h-7 rounded-sm px-2.5 font-medium transition-colors cursor-pointer ${
+                      viewMode === "chat" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
+                    }`}
+                  >
+                    Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode("activity")}
+                    className={`h-7 rounded-sm px-2.5 font-medium transition-colors cursor-pointer ${
+                      viewMode === "activity" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
+                    }`}
+                  >
+                    Activity
+                  </button>
+                </div>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -277,6 +311,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
           <ChatView
             bot={bot}
             threadId={activeThreadId}
+            viewMode={viewMode}
             onThreadCreated={(tid) =>
               navigate({
                 to: "/bots/$botId",

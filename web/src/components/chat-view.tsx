@@ -1,14 +1,62 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import { useSendRun, useThreadMessages } from "../api/queries";
-import type { Bot } from "../api/types";
+import type { Bot, Message } from "../api/types";
 import { cn } from "../lib/utils";
 import { Markdown } from "./shared";
 import { Button } from "./ui/button";
 
+export type ChatViewMode = "chat" | "activity";
+
+type DisplayItem =
+  | { kind: "message"; msg: Message }
+  | { kind: "steps"; id: string; toolNames: string[]; messages: Message[] };
+
+function groupMessagesForChat(messages: Message[]): DisplayItem[] {
+  const out: DisplayItem[] = [];
+  let pendingSteps: Message[] = [];
+  let pendingNames: string[] = [];
+
+  const flush = () => {
+    if (pendingSteps.length === 0) return;
+    out.push({
+      kind: "steps",
+      id: `steps-${pendingSteps[0].id}`,
+      toolNames: pendingNames,
+      messages: pendingSteps,
+    });
+    pendingSteps = [];
+    pendingNames = [];
+  };
+
+  for (const m of messages) {
+    const hasContent = Boolean(m.content && m.content.trim());
+    const hasTools = Boolean(m.tool_calls && m.tool_calls.length > 0);
+    if (m.role === "tool") {
+      pendingSteps.push(m);
+      continue;
+    }
+    if (m.role === "assistant" && hasTools) {
+      for (const tc of m.tool_calls ?? []) {
+        pendingNames.push(tc.function.name);
+      }
+      pendingSteps.push(m);
+      continue;
+    }
+    if (m.role === "assistant" && !hasContent) {
+      continue;
+    }
+    flush();
+    out.push({ kind: "message", msg: m });
+  }
+  flush();
+  return out;
+}
+
 export function ChatView({
   bot,
   threadId,
+  viewMode = "chat",
   onThreadCreated,
   thinkingLabel,
   setThinkingLabel,
@@ -17,6 +65,7 @@ export function ChatView({
 }: {
   bot: Bot;
   threadId: string;
+  viewMode?: ChatViewMode;
   onThreadCreated: (tid: string) => void;
   thinkingLabel: string;
   setThinkingLabel: (label: string) => void;
@@ -33,6 +82,7 @@ export function ChatView({
 
   const messages = data?.messages ?? [];
   const compaction = data?.latest_compaction ?? null;
+  const chatItems = useMemo(() => groupMessagesForChat(messages), [messages]);
   const showPending = Boolean(
     pendingMsg && !messages.some((m) => m.role === "user" && m.content === pendingMsg.text)
   );
@@ -112,63 +162,130 @@ export function ChatView({
             </div>
           )}
 
-          {messages.map((m) => {
-            if (m.role === "tool") {
-              const preview = m.content.length > 90 ? `${m.content.slice(0, 90).replace(/\s+/g, " ")}...` : m.content;
-              return (
-                <div key={m.id} className="flex w-full justify-start">
-                  <details className="max-w-[80%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500">
-                    <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
-                      Tool output ({m.content.length.toLocaleString()} chars) &middot; {preview}
-                    </summary>
-                    <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
-                      {m.content}
-                    </pre>
-                  </details>
-                </div>
-              );
-            }
-            const hasContent = Boolean(m.content && m.content.trim());
-            const hasToolCalls = Boolean(m.tool_calls && m.tool_calls.length > 0);
-            return (
-              <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div
-                  className={cn(
-                    "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                    m.role === "user" && "bg-zinc-900 text-zinc-50",
-                    m.role === "assistant" && hasContent && "border border-zinc-200 bg-zinc-50 text-zinc-900",
-                    m.role === "assistant" && !hasContent && "p-0"
-                  )}
-                >
-                  {hasContent && (
-                    <Markdown
-                      text={m.content}
-                      invert={m.role === "user"}
-                      activeArtifactHtml={activeArtifactHtml}
-                      onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
-                    />
-                  )}
-                  {hasToolCalls && (
-                    <div className={cn("space-y-1", hasContent && "mt-2")}>
-                      {m.tool_calls!.map((tc) => (
-                        <details
-                          key={tc.id}
-                          className="rounded-md border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-500"
-                        >
-                          <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-600 hover:text-zinc-900">
-                            Ran {tc.function.name}
-                          </summary>
-                          <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
-                            {tc.function.arguments}
-                          </pre>
-                        </details>
-                      ))}
+          {viewMode === "chat"
+            ? chatItems.map((item) => {
+                if (item.kind === "steps") {
+                  const unique = Array.from(new Set(item.toolNames));
+                  const count = item.toolNames.length || item.messages.length;
+                  const summary = unique.slice(0, 3).join(", ") + (unique.length > 3 ? ` +${unique.length - 3}` : "");
+                  return (
+                    <div key={item.id} className="flex w-full justify-start">
+                      <details className="max-w-[85%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500">
+                        <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
+                          {count} {count === 1 ? "step" : "steps"}
+                          {summary ? ` · ${summary}` : ""}
+                        </summary>
+                        <div className="mt-2 space-y-2">
+                          {item.messages.map((sm) => {
+                            if (sm.role === "tool") {
+                              return (
+                                <pre
+                                  key={sm.id}
+                                  className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700"
+                                >
+                                  {sm.content}
+                                </pre>
+                              );
+                            }
+                            return (
+                              <div key={sm.id} className="space-y-1">
+                                {sm.content?.trim() && (
+                                  <div className="text-xs text-zinc-600">{sm.content.trim()}</div>
+                                )}
+                                {sm.tool_calls?.map((tc) => (
+                                  <div key={tc.id} className="rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                                    <div className="font-semibold text-zinc-900">{tc.function.name}</div>
+                                    <div className="mt-0.5 break-all text-zinc-500">{tc.function.arguments}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                  );
+                }
+                const m = item.msg;
+                const hasContent = Boolean(m.content && m.content.trim());
+                if (!hasContent) return null;
+                return (
+                  <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
+                    <div
+                      className={cn(
+                        "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
+                        m.role === "user" && "bg-zinc-900 text-zinc-50",
+                        m.role === "assistant" && "border border-zinc-200 bg-zinc-50 text-zinc-900"
+                      )}
+                    >
+                      <Markdown
+                        text={m.content}
+                        invert={m.role === "user"}
+                        activeArtifactHtml={activeArtifactHtml}
+                        onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            : messages.map((m) => {
+                if (m.role === "tool") {
+                  const preview = m.content.length > 90 ? `${m.content.slice(0, 90).replace(/\s+/g, " ")}...` : m.content;
+                  return (
+                    <div key={m.id} className="flex w-full justify-start">
+                      <details className="max-w-[85%] rounded-md border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 text-xs text-zinc-500" open>
+                        <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-500 hover:text-zinc-900">
+                          Tool output ({m.content.length.toLocaleString()} chars) &middot; {preview}
+                        </summary>
+                        <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                          {m.content}
+                        </pre>
+                      </details>
+                    </div>
+                  );
+                }
+                const hasContent = Boolean(m.content && m.content.trim());
+                const hasToolCalls = Boolean(m.tool_calls && m.tool_calls.length > 0);
+                return (
+                  <div key={m.id} className={cn("flex w-full", m.role === "user" ? "justify-end" : "justify-start")}>
+                    <div
+                      className={cn(
+                        "max-w-[85%] rounded-lg px-3.5 py-2.5 text-[13.5px] leading-relaxed",
+                        m.role === "user" && "bg-zinc-900 text-zinc-50",
+                        m.role === "assistant" && hasContent && "border border-zinc-200 bg-zinc-50 text-zinc-900",
+                        m.role === "assistant" && !hasContent && "p-0"
+                      )}
+                    >
+                      {hasContent && (
+                        <Markdown
+                          text={m.content}
+                          invert={m.role === "user"}
+                          activeArtifactHtml={activeArtifactHtml}
+                          onOpenArtifact={m.role === "assistant" ? onToggleArtifact : undefined}
+                        />
+                      )}
+                      {hasToolCalls && (
+                        <div className={cn("space-y-1", hasContent && "mt-2")}>
+                          {m.tool_calls!.map((tc) => (
+                            <details
+                              key={tc.id}
+                              className="rounded-md border border-zinc-200 bg-zinc-50/70 px-2.5 py-1 text-xs text-zinc-500"
+                              open
+                            >
+                              <summary className="cursor-pointer select-none font-mono text-[11px] text-zinc-600 hover:text-zinc-900">
+                                Ran {tc.function.name}
+                              </summary>
+                              <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
+                                {tc.function.arguments}
+                              </pre>
+                            </details>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
 
           {showPending && pendingMsg && (
             <div className="flex w-full justify-end">
