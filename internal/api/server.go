@@ -23,7 +23,9 @@ type Server struct {
 }
 
 func (s *Server) Handler() http.Handler {
+	s.initLocalMCP()
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /mcp/bots/{id}", s.handleBotMCP)
 	mux.HandleFunc("POST /api/bots", s.handleCreateBot)
 	mux.HandleFunc("GET /api/bots", s.handleListBots)
 	mux.HandleFunc("PATCH /api/bots/{id}", s.handleUpdateBot)

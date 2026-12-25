@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simonbalfe/clankr/internal/browser"
 	"github.com/simonbalfe/clankr/internal/compact"
 	"github.com/simonbalfe/clankr/internal/executor"
 	"github.com/simonbalfe/clankr/internal/llm"
@@ -31,9 +32,12 @@ type Supervisor struct {
 	Store      *store.Store
 	Tracer     *trace.Tracer
 	Tools      *tools.Registry
-	MCP         *mcp.Client
-	Sandbox     sandbox.Provider
-	LLM         llm.Client
+	MCP           *mcp.Client
+	Sandbox       sandbox.Provider
+	Browser       browser.Provider
+	LocalMCPURL   string
+	LocalMCPToken string
+	LLM           llm.Client
 	Executor    executor.Runner
 	SessionDir  string
 	IdleTimeout time.Duration
@@ -64,11 +68,13 @@ func defaultSandbox(sessionDir string) sandbox.Provider {
 
 func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, sessionDir string) *Supervisor {
 	ctx, cancel := context.WithCancel(context.Background())
+	sbx := defaultSandbox(sessionDir)
 	s := &Supervisor{
 		Store:       st,
 		Tools:       tools.NewRegistry(),
 		MCP:         mcp.NewClient(),
-		Sandbox:     defaultSandbox(sessionDir),
+		Sandbox:     sbx,
+		Browser:     browser.NewDefault(sbx),
 		LLM:         client,
 		Executor:    runner,
 		SessionDir:  sessionDir,
@@ -386,6 +392,141 @@ func (s *Supervisor) registerBuiltinTools() {
 		},
 	})
 	s.Tools.Register(tools.Tool{
+		Name:        "browser_open",
+		Description: "Open a URL in this bot's isolated headless browser (runs inside its Firecracker microVM or configured remote CDP) and return the page title, text, and clickable elements.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"url": map[string]any{"type": "string"},
+			},
+			"required": []string{"url"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Browser == nil {
+				return "", fmt.Errorf("browser provider is not configured")
+			}
+			var args struct {
+				URL string `json:"url"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			snap, err := s.Browser.Open(ctx, api.Bot.ID, args.URL)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(snap)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "browser_snapshot",
+		Description: "Return the current URL, title, visible text, and interactive selectors of the bot's open browser tab.",
+		Parameters: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(ctx context.Context, _ json.RawMessage, api tools.API) (string, error) {
+			if s.Browser == nil {
+				return "", fmt.Errorf("browser provider is not configured")
+			}
+			snap, err := s.Browser.Snapshot(ctx, api.Bot.ID)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(snap)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "browser_click",
+		Description: "Click an element by CSS selector in this bot's browser and return the updated page snapshot.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"selector": map[string]any{"type": "string"},
+			},
+			"required": []string{"selector"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Browser == nil {
+				return "", fmt.Errorf("browser provider is not configured")
+			}
+			var args struct {
+				Selector string `json:"selector"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			snap, err := s.Browser.Click(ctx, api.Bot.ID, args.Selector)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(snap)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "browser_type",
+		Description: "Type text into an input matched by CSS selector in this bot's browser, optionally submitting the form.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"selector": map[string]any{"type": "string"},
+				"text":     map[string]any{"type": "string"},
+				"submit":   map[string]any{"type": "boolean"},
+			},
+			"required": []string{"selector", "text"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Browser == nil {
+				return "", fmt.Errorf("browser provider is not configured")
+			}
+			var args struct {
+				Selector string `json:"selector"`
+				Text     string `json:"text"`
+				Submit   bool   `json:"submit"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			snap, err := s.Browser.Type(ctx, api.Bot.ID, args.Selector, args.Text, args.Submit)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(snap)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "browser_eval",
+		Description: "Evaluate a JavaScript expression in the active tab of this bot's browser and return the result.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"expression": map[string]any{"type": "string"},
+			},
+			"required": []string{"expression"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Browser == nil {
+				return "", fmt.Errorf("browser provider is not configured")
+			}
+			var args struct {
+				Expression string `json:"expression"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return s.Browser.Eval(ctx, api.Bot.ID, args.Expression)
+		},
+	})
+	s.Tools.Register(tools.Tool{
 		Name:        "list_bots",
 		Description: "List all other bots in clankr with their name, role, provider, and model so you can collaborate or message them.",
 		Parameters: map[string]any{
@@ -581,6 +722,13 @@ func (s *Supervisor) registerBuiltinTools() {
 				runner = acp
 			}
 			var mcpSpecs []executor.MCPServerSpec
+			if s.LocalMCPURL != "" && s.LocalMCPToken != "" {
+				mcpSpecs = append(mcpSpecs, executor.MCPServerSpec{
+					Name:        "clankr",
+					URL:         strings.TrimRight(s.LocalMCPURL, "/") + "/mcp/bots/" + api.Bot.ID,
+					BearerToken: s.LocalMCPToken,
+				})
+			}
 			if servers, err := s.Store.ListMCPServers(ctx); err == nil {
 				for _, srv := range servers {
 					if srv.Enabled {
