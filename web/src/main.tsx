@@ -5,6 +5,12 @@ import { RouterProvider } from "@tanstack/react-router";
 import { router } from "./router";
 import "./styles.css";
 
+const savedTheme = localStorage.getItem("clankr-theme");
+const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+if (savedTheme === "dark" || (!savedTheme && prefersDark)) {
+  document.documentElement.classList.add("dark");
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

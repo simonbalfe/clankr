@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { GitBranch, Hash, Plus, SquareTerminal, X } from "lucide-react";
+import { GitBranch, Hash, Moon, Plus, SquareTerminal, Sun, X } from "lucide-react";
 import { prefetchBot, useBots, useCreateBot, useCreateRoom, useRooms } from "../api/queries";
 import { MODEL_SUGGESTIONS, PROVIDER_PRESETS } from "../api/types";
 import { cn } from "../lib/utils";
@@ -33,6 +33,14 @@ export function Sidebar({
   const [roomName, setRoomName] = useState("");
   const [roomMembers, setRoomMembers] = useState<string[]>([]);
   const [roomErr, setRoomErr] = useState("");
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    localStorage.setItem("clankr-theme", next ? "dark" : "light");
+  }
 
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
@@ -98,16 +106,28 @@ export function Sidebar({
           </div>
           <span className="text-sm font-semibold tracking-tight text-zinc-900">clankr</span>
         </Link>
-        <Button
-          type="button"
-          variant={showNewBot ? "default" : "outline"}
-          size="icon"
-          title="New Bot"
-          aria-label="New Bot"
-          onClick={() => setShowNewBot(!showNewBot)}
-        >
-          {showNewBot ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label="Toggle theme"
+            onClick={toggleTheme}
+          >
+            {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </Button>
+          <Button
+            type="button"
+            variant={showNewBot ? "default" : "outline"}
+            size="icon"
+            title="New Bot"
+            aria-label="New Bot"
+            onClick={() => setShowNewBot(!showNewBot)}
+          >
+            {showNewBot ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+          </Button>
+        </div>
       </div>
 
       {showNewBot && (
