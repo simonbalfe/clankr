@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Code2, Eye, LayoutTemplate, X } from "lucide-react";
 import { cn } from "../lib/utils";
+import { ResizableRightPane } from "./resizable-pane";
 import { Button } from "./ui/button";
 
 export function extractWidgetTitle(html: string): string {
@@ -130,7 +131,12 @@ export function ArtifactPane({
   }, [widgetId, onSend, onClose]);
 
   return (
-    <aside className="flex w-[44%] min-w-[400px] max-w-[660px] shrink-0 flex-col border-l border-zinc-200 bg-white">
+    <ResizableRightPane
+      storageKey="artifact"
+      defaultWidth={Math.max(440, Math.round(window.innerWidth * 0.44))}
+      minWidth={340}
+      className="bg-white"
+    >
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-3">
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 text-zinc-700">
@@ -177,6 +183,6 @@ export function ArtifactPane({
           </pre>
         )}
       </div>
-    </aside>
+    </ResizableRightPane>
   );
 }

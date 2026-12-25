@@ -38,6 +38,7 @@ import {
 } from "../api/types";
 import { cn } from "../lib/utils";
 import { RepoPicker } from "./repo-picker";
+import { ResizableRightPane } from "./resizable-pane";
 import { ModelPicker, SectionLabel } from "./shared";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -661,7 +662,12 @@ export function DetailsDrawer({
   events: LiveEvent[];
 }) {
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-zinc-200 bg-zinc-50/70">
+    <ResizableRightPane
+      storageKey="details"
+      defaultWidth={360}
+      minWidth={280}
+      className="bg-zinc-50/70"
+    >
       <div className="flex h-14 shrink-0 items-center border-b border-zinc-200 px-3">
         <div className="grid flex-1 grid-cols-5 gap-1 rounded-md border border-zinc-200 bg-zinc-100 p-0.5">
           {(["bot", "auth", "tools", "triggers", "runs"] as const).map((t) => (
@@ -689,6 +695,6 @@ export function DetailsDrawer({
           <RunsTab botId={bot.id} threadId={threadId} onSelectThread={onSelectThread} events={events} />
         )}
       </div>
-    </aside>
+    </ResizableRightPane>
   );
 }

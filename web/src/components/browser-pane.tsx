@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CornerDownLeft, Globe, RefreshCw, X } from "lucide-react";
 import { api } from "../api/client";
+import { ResizableRightPane } from "./resizable-pane";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -190,7 +191,12 @@ export function BrowserPane({
   }
 
   return (
-    <aside className="flex flex-1 min-w-0 flex-col overflow-hidden border-l border-zinc-200 bg-white">
+    <ResizableRightPane
+      storageKey="browser"
+      defaultWidth={Math.max(480, Math.round(window.innerWidth * 0.45))}
+      minWidth={340}
+      className="bg-white"
+    >
       <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-zinc-200 bg-white px-2.5">
         <Globe className="h-4 w-4 shrink-0 text-zinc-500" />
         <form onSubmit={handleNavigate} className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -269,6 +275,6 @@ export function BrowserPane({
           Del
         </Button>
       </form>
-    </aside>
+    </ResizableRightPane>
   );
 }
