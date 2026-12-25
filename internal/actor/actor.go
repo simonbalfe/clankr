@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/simonbalfe/clankr/internal/executor"
 	"github.com/simonbalfe/clankr/internal/llm"
 	"github.com/simonbalfe/clankr/internal/mcp"
+	"github.com/simonbalfe/clankr/internal/sandbox"
 	"github.com/simonbalfe/clankr/internal/store"
 	"github.com/simonbalfe/clankr/internal/tools"
 	"github.com/simonbalfe/clankr/internal/trace"
@@ -29,7 +31,8 @@ type Supervisor struct {
 	Store      *store.Store
 	Tracer     *trace.Tracer
 	Tools      *tools.Registry
-	MCP        *mcp.Client
+	MCP         *mcp.Client
+	Sandbox     sandbox.Provider
 	LLM         llm.Client
 	Executor    executor.Runner
 	SessionDir  string
@@ -56,7 +59,8 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 	s := &Supervisor{
 		Store:      st,
 		Tools:      tools.NewRegistry(),
-		MCP:        mcp.NewClient(),
+		MCP:         mcp.NewClient(),
+		Sandbox:     sandbox.NewDocker(filepath.Join(filepath.Dir(sessionDir), "workspaces"), os.Getenv("CLANKR_SANDBOX_IMAGE")),
 		LLM:         client,
 		Executor:    runner,
 		SessionDir:  sessionDir,
@@ -115,6 +119,116 @@ func (s *Supervisor) SyncMCPTools(ctx context.Context) int {
 }
 
 func (s *Supervisor) registerBuiltinTools() {
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_exec",
+		Description: "Run a shell or Python command inside this bot's isolated Docker sandbox container (/workspace, zero host secrets).",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"command":         map[string]any{"type": "string"},
+				"timeout_seconds": map[string]any{"type": "integer"},
+			},
+			"required": []string{"command"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Command        string `json:"command"`
+				TimeoutSeconds int    `json:"timeout_seconds"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			res, err := s.Sandbox.Exec(ctx, api.Bot.ID, api.Bot.Workdir, args.Command, time.Duration(args.TimeoutSeconds)*time.Second)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(res)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_read_file",
+		Description: "Read a file from this bot's isolated /workspace directory.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string"},
+			},
+			"required": []string{"path"},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(_ context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			return s.Sandbox.ReadFile(api.Bot.ID, api.Bot.Workdir, args.Path)
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_write_file",
+		Description: "Write a file into this bot's isolated /workspace directory.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path":    map[string]any{"type": "string"},
+				"content": map[string]any{"type": "string"},
+			},
+			"required": []string{"path", "content"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(_ context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			if err := s.Sandbox.WriteFile(api.Bot.ID, api.Bot.Workdir, args.Path, args.Content); err != nil {
+				return "", err
+			}
+			return "wrote " + args.Path, nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "sandbox_list_files",
+		Description: "List files in this bot's isolated /workspace directory.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{"type": "string"},
+			},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(_ context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			if s.Sandbox == nil {
+				return "", fmt.Errorf("sandbox provider is not configured")
+			}
+			var args struct {
+				Path string `json:"path"`
+			}
+			_ = json.Unmarshal(raw, &args)
+			files, err := s.Sandbox.ListFiles(api.Bot.ID, api.Bot.Workdir, args.Path)
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(files)
+			return string(b), nil
+		},
+	})
 	s.Tools.Register(tools.Tool{
 		Name:        "list_bots",
 		Description: "List all other bots in clankr with their name, role, provider, and model so you can collaborate or message them.",
@@ -427,6 +541,9 @@ func (s *Supervisor) AwakeCount() int {
 func (s *Supervisor) Stop() {
 	s.cancel()
 	s.wg.Wait()
+	if s.Sandbox != nil {
+		s.Sandbox.StopAll()
+	}
 }
 
 func (s *Supervisor) Subscribe(botID string) (chan Event, func()) {
@@ -516,6 +633,9 @@ func (s *Supervisor) runActor(a *botActor) {
 				s.mu.Unlock()
 			}
 			_ = s.Store.SleepActor(a.botID)
+			if s.Sandbox != nil {
+				_ = s.Sandbox.Stop(a.botID)
+			}
 			return
 		}
 	}
