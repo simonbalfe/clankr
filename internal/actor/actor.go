@@ -875,5 +875,6 @@ func buildSystemPrompt(bot store.Bot, skills []store.Skill, allBots []store.Bot)
 			fmt.Fprintf(&sb, "- %s: %s\n", sk.Name, sk.Description)
 		}
 	}
+	sb.WriteString("\nInteractive UI Widgets: when an interactive chart, calculator, form, approval card, or visual dashboard helps the user, output self-contained HTML/CSS/JS inside a ```widget fenced code block. Buttons can call clankr.send(\"your follow-up message\") to trigger actions back to you.\n")
 	return sb.String()
 }

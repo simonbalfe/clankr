@@ -5,12 +5,68 @@ import { MODEL_SUGGESTIONS } from "../api/types";
 import { cn } from "../lib/utils";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
+import { WidgetFrame } from "./widget-frame";
 
 marked.setOptions({ breaks: true, gfm: true });
 
-export function Markdown({ text, invert }: { text: string; invert?: boolean }) {
-  const html = useMemo(() => marked.parse(text || "") as string, [text]);
-  return <div className={cn("md", invert && "md-invert")} dangerouslySetInnerHTML={{ __html: html }} />;
+type Segment = { kind: "md"; text: string } | { kind: "widget"; html: string };
+
+function splitWidgets(text: string): Segment[] {
+  const re = /```(widget|html)\r?\n([\s\S]*?)```/gi;
+  const out: Segment[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const lang = match[1].toLowerCase();
+    const body = match[2].trim();
+    const looksLikeWidget =
+      lang === "widget" ||
+      (/<(div|section|form|table|svg|canvas|button|style|script|!doctype|html)\b/i.test(body) && body.length > 40);
+    if (!looksLikeWidget) continue;
+    if (match.index > last) {
+      out.push({ kind: "md", text: text.slice(last, match.index) });
+    }
+    out.push({ kind: "widget", html: body });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) {
+    out.push({ kind: "md", text: text.slice(last) });
+  }
+  return out;
+}
+
+export function Markdown({
+  text,
+  invert,
+  onWidgetAction,
+}: {
+  text: string;
+  invert?: boolean;
+  onWidgetAction?: (text: string) => void;
+}) {
+  const segments = useMemo(() => splitWidgets(text || ""), [text]);
+  const hasWidgets = segments.some((s) => s.kind === "widget");
+
+  if (!hasWidgets) {
+    const html = marked.parse(text || "") as string;
+    return <div className={cn("md", invert && "md-invert")} dangerouslySetInnerHTML={{ __html: html }} />;
+  }
+
+  return (
+    <div className="space-y-2">
+      {segments.map((seg, idx) =>
+        seg.kind === "widget" ? (
+          <WidgetFrame key={idx} html={seg.html} onSend={onWidgetAction} />
+        ) : (
+          <div
+            key={idx}
+            className={cn("md", invert && "md-invert")}
+            dangerouslySetInnerHTML={{ __html: marked.parse(seg.text) as string }}
+          />
+        )
+      )}
+    </div>
+  );
 }
 
 export function BotMark({ name, active }: { name: string; active?: boolean }) {

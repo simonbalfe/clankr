@@ -156,7 +156,11 @@ export function RoomView({ room }: { room: Room }) {
                       isUser ? "bg-zinc-900 text-zinc-50" : "border border-zinc-200 bg-zinc-50 text-zinc-900"
                     )}
                   >
-                    <Markdown text={m.content} invert={isUser} />
+                    <Markdown
+                      text={m.content}
+                      invert={isUser}
+                      onWidgetAction={!isUser ? (txt) => void postMsg.mutateAsync(txt) : undefined}
+                    />
                   </div>
                 </div>
               </div>

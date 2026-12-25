@@ -60,14 +60,16 @@ export function ChatView({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }
 
-  async function submitPrompt() {
-    const text = prompt.trim();
+  async function submitPrompt(overrideText?: string) {
+    const text = (overrideText ?? prompt).trim();
     if (!text || sendRun.isPending) return;
-    setPrompt("");
+    if (overrideText === undefined) {
+      setPrompt("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
+    }
     setSendErr("");
     setPendingMsg({ text, threadId });
     setThinkingLabel("Thinking");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
     try {
       const run = await sendRun.mutateAsync({ thread_id: threadId, prompt: text });
       setPendingMsg({ text, threadId: run.thread_id });
@@ -119,7 +121,11 @@ export function ChatView({
                 {m.role === "tool" ? (
                   <div className="whitespace-pre-wrap break-words">{m.content}</div>
                 ) : (
-                  <Markdown text={m.content} invert={m.role === "user"} />
+                  <Markdown
+                    text={m.content}
+                    invert={m.role === "user"}
+                    onWidgetAction={m.role === "assistant" ? (txt) => void submitPrompt(txt) : undefined}
+                  />
                 )}
                 {m.tool_calls && m.tool_calls.length > 0 && (
                   <div className="mt-2 space-y-1">
