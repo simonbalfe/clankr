@@ -121,7 +121,14 @@ async function run() {
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
-      pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("CDP timeout on " + method));
+      }, 15000);
+      pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
       ws.send(JSON.stringify({ id, method, params }));
     });
   const evalJS = async (expression) => {
@@ -235,6 +242,7 @@ async function run() {
     console.log(JSON.stringify(snap));
   }
   ws.close();
+  process.exit(0);
 }
 
 run().catch((err) => {
@@ -292,29 +300,36 @@ func (b *SandboxBrowser) ensureBrowser(ctx context.Context, botID string) error 
 }
 
 func (b *SandboxBrowser) runAction(ctx context.Context, botID string, env map[string]string) (string, error) {
-	if err := b.ensureBrowser(ctx, botID); err != nil {
-		return "", err
-	}
-	if err := b.Sandbox.WriteFile(botID, "", ".clankr-cdp.mjs", cdpRunnerJS); err != nil {
-		return "", err
-	}
-	var parts []string
-	for k, v := range env {
-		parts = append(parts, fmt.Sprintf("%s=%s", k, shellQuote(v)))
-	}
-	cmd := strings.Join(parts, " ") + " node /root/.clankr-cdp.mjs"
-	res, err := b.Sandbox.Exec(ctx, botID, "", cmd, 30*time.Second)
-	if err != nil {
-		return "", err
-	}
-	if res.ExitCode != 0 {
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := b.ensureBrowser(ctx, botID); err != nil {
+			return "", err
+		}
+		if err := b.Sandbox.WriteFile(botID, "", ".clankr-cdp.mjs", cdpRunnerJS); err != nil {
+			return "", err
+		}
+		var parts []string
+		for k, v := range env {
+			parts = append(parts, fmt.Sprintf("%s=%s", k, shellQuote(v)))
+		}
+		cmd := strings.Join(parts, " ") + " node /root/.clankr-cdp.mjs"
+		res, err := b.Sandbox.Exec(ctx, botID, "", cmd, 30*time.Second)
+		if err != nil {
+			return "", err
+		}
+		if res.ExitCode == 0 {
+			return strings.TrimSpace(res.Stdout), nil
+		}
 		msg := strings.TrimSpace(res.Stderr)
 		if msg == "" {
 			msg = strings.TrimSpace(res.Stdout)
 		}
+		if attempt == 0 && (strings.Contains(msg, "timeout") || strings.Contains(msg, "ECONNREFUSED") || strings.Contains(msg, "CDP timeout")) {
+			_, _ = b.Sandbox.Exec(ctx, botID, "", "pkill -f chromium || true", 5*time.Second)
+			continue
+		}
 		return "", fmt.Errorf("browser action failed: %s", msg)
 	}
-	return strings.TrimSpace(res.Stdout), nil
+	return "", fmt.Errorf("browser action failed after retry")
 }
 
 func (b *SandboxBrowser) Open(ctx context.Context, botID, targetURL string) (PageSummary, error) {
