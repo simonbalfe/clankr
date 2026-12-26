@@ -22,8 +22,9 @@ type Bot struct {
 	Executor         string `json:"executor"`
 	Memory           string `json:"memory"`
 	Workdir          string `json:"workdir"`
-	Repo             string `json:"repo"`
-	ContextWindow    int    `json:"context_window"`
+	Repo             string   `json:"repo"`
+	AllowedTools     []string `json:"allowed_tools,omitempty"`
+	ContextWindow    int      `json:"context_window"`
 	ReserveTokens    int    `json:"reserve_tokens"`
 	KeepRecentTokens int    `json:"keep_recent_tokens"`
 	CreatedAt        int64  `json:"created_at"`
@@ -374,6 +375,7 @@ func (s *Store) migrate() error {
 	_, _ = s.db.Exec(`ALTER TABLE runs ADD COLUMN parent_span_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE inbox ADD COLUMN trace_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE inbox ADD COLUMN parent_span_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = s.db.Exec(`ALTER TABLE bots ADD COLUMN allowed_tools_json TEXT NOT NULL DEFAULT '[]'`)
 	return nil
 }
 
@@ -382,10 +384,10 @@ func (s *Store) CreateBot(ctx context.Context, b Bot) (Bot, error) {
 		b.ID = uuid.NewString()
 	}
 	if b.Provider == "" {
-		b.Provider = "agy"
+		b.Provider = "pi-acp"
 	}
 	if b.Model == "" {
-		b.Model = "gemini-4-neon-high"
+		b.Model = "google-ai-ultra/gemini-4-neon"
 	}
 	if b.Executor == "" {
 		b.Executor = "pi-acp"
@@ -399,27 +401,37 @@ func (s *Store) CreateBot(ctx context.Context, b Bot) (Bot, error) {
 	if b.KeepRecentTokens == 0 {
 		b.KeepRecentTokens = 20000
 	}
+	allowedJSON := "[]"
+	if len(b.AllowedTools) > 0 {
+		if raw, err := json.Marshal(b.AllowedTools); err == nil {
+			allowedJSON = string(raw)
+		}
+	}
 	b.CreatedAt = time.Now().UnixMilli()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO bots (id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.CreatedAt,
+		INSERT INTO bots (id, name, role, provider, model, executor, memory, workdir, repo, allowed_tools_json, context_window, reserve_tokens, keep_recent_tokens, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.ID, b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, allowedJSON, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.CreatedAt,
 	)
 	return b, err
 }
 
 func (s *Store) GetBot(ctx context.Context, idOrName string) (Bot, error) {
 	var b Bot
+	var allowedJSON string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at
+		SELECT id, name, role, provider, model, executor, memory, workdir, repo, allowed_tools_json, context_window, reserve_tokens, keep_recent_tokens, created_at
 		FROM bots WHERE id = ? OR name = ?`, idOrName, idOrName,
-	).Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt)
+	).Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &allowedJSON, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt)
+	if err == nil && allowedJSON != "" {
+		_ = json.Unmarshal([]byte(allowedJSON), &b.AllowedTools)
+	}
 	return b, err
 }
 
 func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, role, provider, model, executor, memory, workdir, repo, context_window, reserve_tokens, keep_recent_tokens, created_at
+		SELECT id, name, role, provider, model, executor, memory, workdir, repo, allowed_tools_json, context_window, reserve_tokens, keep_recent_tokens, created_at
 		FROM bots ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
@@ -428,8 +440,12 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 	var out []Bot
 	for rows.Next() {
 		var b Bot
-		if err := rows.Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt); err != nil {
+		var allowedJSON string
+		if err := rows.Scan(&b.ID, &b.Name, &b.Role, &b.Provider, &b.Model, &b.Executor, &b.Memory, &b.Workdir, &b.Repo, &allowedJSON, &b.ContextWindow, &b.ReserveTokens, &b.KeepRecentTokens, &b.CreatedAt); err != nil {
 			return nil, err
+		}
+		if allowedJSON != "" {
+			_ = json.Unmarshal([]byte(allowedJSON), &b.AllowedTools)
 		}
 		out = append(out, b)
 	}
@@ -437,17 +453,18 @@ func (s *Store) ListBots(ctx context.Context) ([]Bot, error) {
 }
 
 type BotPatch struct {
-	Name             *string `json:"name"`
-	Role             *string `json:"role"`
-	Provider         *string `json:"provider"`
-	Model            *string `json:"model"`
-	Executor         *string `json:"executor"`
-	Memory           *string `json:"memory"`
-	Workdir          *string `json:"workdir"`
-	Repo             *string `json:"repo"`
-	ContextWindow    *int    `json:"context_window"`
-	ReserveTokens    *int    `json:"reserve_tokens"`
-	KeepRecentTokens *int    `json:"keep_recent_tokens"`
+	Name             *string   `json:"name"`
+	Role             *string   `json:"role"`
+	Provider         *string   `json:"provider"`
+	Model            *string   `json:"model"`
+	Executor         *string   `json:"executor"`
+	Memory           *string   `json:"memory"`
+	Workdir          *string   `json:"workdir"`
+	Repo             *string   `json:"repo"`
+	AllowedTools     *[]string `json:"allowed_tools"`
+	ContextWindow    *int      `json:"context_window"`
+	ReserveTokens    *int      `json:"reserve_tokens"`
+	KeepRecentTokens *int      `json:"keep_recent_tokens"`
 }
 
 func (s *Store) PatchBot(ctx context.Context, botID string, p BotPatch) (Bot, error) {
@@ -479,6 +496,9 @@ func (s *Store) PatchBot(ctx context.Context, botID string, p BotPatch) (Bot, er
 	if p.Repo != nil {
 		b.Repo = strings.TrimSpace(*p.Repo)
 	}
+	if p.AllowedTools != nil {
+		b.AllowedTools = *p.AllowedTools
+	}
 	if p.ContextWindow != nil && *p.ContextWindow > 0 {
 		b.ContextWindow = *p.ContextWindow
 	}
@@ -488,11 +508,17 @@ func (s *Store) PatchBot(ctx context.Context, botID string, p BotPatch) (Bot, er
 	if p.KeepRecentTokens != nil && *p.KeepRecentTokens > 0 {
 		b.KeepRecentTokens = *p.KeepRecentTokens
 	}
+	allowedJSON := "[]"
+	if len(b.AllowedTools) > 0 {
+		if raw, err := json.Marshal(b.AllowedTools); err == nil {
+			allowedJSON = string(raw)
+		}
+	}
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE bots
-		SET name = ?, role = ?, provider = ?, model = ?, executor = ?, memory = ?, workdir = ?, repo = ?, context_window = ?, reserve_tokens = ?, keep_recent_tokens = ?
+		SET name = ?, role = ?, provider = ?, model = ?, executor = ?, memory = ?, workdir = ?, repo = ?, allowed_tools_json = ?, context_window = ?, reserve_tokens = ?, keep_recent_tokens = ?
 		WHERE id = ?`,
-		b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.ID,
+		b.Name, b.Role, b.Provider, b.Model, b.Executor, b.Memory, b.Workdir, b.Repo, allowedJSON, b.ContextWindow, b.ReserveTokens, b.KeepRecentTokens, b.ID,
 	)
 	return b, err
 }

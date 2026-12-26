@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/simonbalfe/clankr/internal/browser"
+	"github.com/simonbalfe/clankr/internal/codemode"
 	"github.com/simonbalfe/clankr/internal/compact"
 	"github.com/simonbalfe/clankr/internal/executor"
 	"github.com/simonbalfe/clankr/internal/llm"
@@ -148,6 +149,74 @@ func (s *Supervisor) SyncMCPTools(ctx context.Context) int {
 }
 
 func (s *Supervisor) registerBuiltinTools() {
+	s.Tools.Register(tools.Tool{
+		Name:        "tools_search",
+		Description: "Search available tools allowed for this bot by keyword (e.g. 'sandbox', 'slack', 'browser', or '' for all). Returns tool names, descriptions, and schemas for use in code_exec.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string"},
+			},
+		},
+		Replay: tools.ReplaySafe,
+		Execute: func(_ context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				Query string `json:"query"`
+			}
+			_ = json.Unmarshal(raw, &args)
+			q := strings.ToLower(strings.TrimSpace(args.Query))
+			type item struct {
+				Name        string         `json:"name"`
+				Description string         `json:"description"`
+				Parameters  map[string]any `json:"parameters,omitempty"`
+			}
+			var out []item
+			for _, sp := range s.Tools.Specs() {
+				name := sp.Function.Name
+				if !codemode.IsToolAllowed(name, api.Bot.AllowedTools) {
+					continue
+				}
+				if q != "" && !strings.Contains(strings.ToLower(name), q) && !strings.Contains(strings.ToLower(sp.Function.Description), q) {
+					continue
+				}
+				out = append(out, item{
+					Name:        name,
+					Description: sp.Function.Description,
+					Parameters:  sp.Function.Parameters,
+				})
+			}
+			b, _ := json.Marshal(out)
+			return string(b), nil
+		},
+	})
+	s.Tools.Register(tools.Tool{
+		Name:        "code_exec",
+		Description: "Execute a JavaScript (ES2023) snippet inside an isolated QuickJS Wasm sandbox (zero host files, zero secrets, 64MB RAM limit). Chain multiple host tools in one turn via `await tools.<tool_name>(args)` (or `await tools.call(name, args)`) and return a JSON value.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"code": map[string]any{"type": "string", "description": "Async JS body that can call `await tools.<name>(args)` and `return` a result."},
+			},
+			"required": []string{"code"},
+		},
+		Replay: tools.ReplayOnce,
+		Execute: func(ctx context.Context, raw json.RawMessage, api tools.API) (string, error) {
+			var args struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return "", err
+			}
+			res, err := codemode.Run(ctx, args.Code, api.Bot.AllowedTools, func(callCtx context.Context, name string, callArgs json.RawMessage) (string, error) {
+				return s.Tools.Execute(callCtx, name, callArgs, api)
+			})
+			if err != nil {
+				return "", err
+			}
+			b, _ := json.Marshal(res)
+			return string(b), nil
+		},
+	})
 	s.Tools.Register(tools.Tool{
 		Name:        "sandbox_exec",
 		Description: "Run a shell command inside this bot's isolated sandbox (zero host secrets). Set background=true to start a long-running server before calling sandbox_preview.",
@@ -1541,7 +1610,7 @@ func (s *Supervisor) executeACPRun(execCtx, runCtx context.Context, run store.Ru
 		if strings.TrimSpace(bot.Repo) != "" {
 			preamble.WriteString("Attached repository: " + strings.TrimSpace(bot.Repo) + "\n")
 		}
-		preamble.WriteString("Run all coding, git, shell, browser, and Slack work inside your isolated sbx microVM via the clankr bridge using bash: \"$CLANKR_BIN\" --call <tool> '<json>' (available tools: sandbox_clone_repo, sandbox_exec, sandbox_read_file, sandbox_write_file, sandbox_list_files, sandbox_create_pr, sandbox_preview, browser_open, slack_post). Never edit host files directly.\n\n")
+		preamble.WriteString("Run all coding, git, shell, browser, Slack, and code-mode work via the clankr bridge using bash: \"$CLANKR_BIN\" --call <tool> '<json>' (available tools: tools_search, code_exec, sandbox_clone_repo, sandbox_exec, sandbox_read_file, sandbox_write_file, sandbox_list_files, sandbox_create_pr, sandbox_preview, browser_open, slack_post). Never edit host files directly.\n\n")
 		preamble.WriteString(run.Prompt)
 		promptText = preamble.String()
 	}

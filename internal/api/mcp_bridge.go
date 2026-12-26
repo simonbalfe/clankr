@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/simonbalfe/clankr/internal/codemode"
 	"github.com/simonbalfe/clankr/internal/tools"
 )
 
@@ -95,7 +96,10 @@ func (s *Server) handleBotMCP(w http.ResponseWriter, r *http.Request) {
 		mcpTools := make([]map[string]any, 0, len(specs))
 		for _, sp := range specs {
 			name := sp.Function.Name
-			if name == "run_coding_task" || strings.HasPrefix(name, "mcp__") {
+			if name == "run_coding_task" {
+				continue
+			}
+			if name != "code_exec" && name != "tools_search" && !codemode.IsToolAllowed(name, bot.AllowedTools) {
 				continue
 			}
 			schema := sp.Function.Parameters
@@ -120,6 +124,13 @@ func (s *Server) handleBotMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(params.Arguments) == 0 {
 			params.Arguments = json.RawMessage(`{}`)
+		}
+		if params.Name != "code_exec" && params.Name != "tools_search" && !codemode.IsToolAllowed(params.Name, bot.AllowedTools) {
+			reply(map[string]any{
+				"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("tool %q is not in this bot's allowed_tools", params.Name)}},
+				"isError": true,
+			})
+			return
 		}
 		out, err := s.Sup.Tools.Execute(r.Context(), params.Name, params.Arguments, tools.API{Bot: bot})
 		if err != nil {
