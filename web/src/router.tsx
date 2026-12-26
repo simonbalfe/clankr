@@ -9,7 +9,7 @@ import {
   useRouterState,
   useSearch,
 } from "@tanstack/react-router";
-import { Activity, GitBranch, Globe, Minimize2, SlidersHorizontal, SquarePen, Terminal } from "lucide-react";
+import { Activity, GitBranch, Globe, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
 import {
   useBotEvents,
   useBotRuns,
@@ -107,16 +107,18 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
   const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
   const [showBrowser, setShowBrowser] = useState(false);
-  const [showTerminal, setShowTerminal] = useState(false);
-  const [viewMode, setViewMode] = useState<ChatViewMode>(() =>
-    localStorage.getItem(`clankr-view-${botId}`) === "activity" ? "activity" : "chat"
-  );
+  const [viewMode, setViewMode] = useState<ChatViewMode | "terminal">(() => {
+    const saved = localStorage.getItem(`clankr-view-${botId}`);
+    if (saved === "activity" || saved === "terminal") return saved;
+    return "chat";
+  });
 
   useEffect(() => {
-    setViewMode(localStorage.getItem(`clankr-view-${botId}`) === "activity" ? "activity" : "chat");
+    const saved = localStorage.getItem(`clankr-view-${botId}`);
+    setViewMode(saved === "activity" || saved === "terminal" ? saved : "chat");
   }, [botId]);
 
-  function changeViewMode(next: ChatViewMode) {
+  function changeViewMode(next: ChatViewMode | "terminal") {
     setViewMode(next);
     localStorage.setItem(`clankr-view-${botId}`, next);
   }
@@ -124,7 +126,6 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   useEffect(() => {
     setArtifact(null);
     setShowBrowser(false);
-    setShowTerminal(false);
   }, [botId, search.thread, mode]);
 
   const wasActiveRef = useRef(false);
@@ -201,25 +202,19 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
           {bot && (
             <div className="flex shrink-0 items-center gap-1">
               {mode === "chat" && (
-                <div className="mr-1 inline-flex h-9 items-center rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => changeViewMode("chat")}
-                    className={`h-8 rounded-md px-3 font-medium transition-colors cursor-pointer ${
-                      viewMode === "chat" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
-                    }`}
-                  >
-                    Chat
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => changeViewMode("activity")}
-                    className={`h-8 rounded-md px-3 font-medium transition-colors cursor-pointer ${
-                      viewMode === "activity" ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
-                    }`}
-                  >
-                    Activity
-                  </button>
+                <div className="mr-1 inline-flex h-8 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 text-[11px]">
+                  {(["chat", "activity", "terminal"] as const).map((vm) => (
+                    <button
+                      key={vm}
+                      type="button"
+                      onClick={() => changeViewMode(vm)}
+                      className={`h-7 rounded-sm px-2.5 font-medium capitalize transition-colors cursor-pointer ${
+                        viewMode === vm ? "bg-white text-zinc-950 shadow-2xs" : "text-zinc-600 hover:text-zinc-950"
+                      }`}
+                    >
+                      {vm}
+                    </button>
+                  ))}
                 </div>
               )}
               <Button
@@ -267,26 +262,6 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               </Button>
               <Button
                 type="button"
-                variant={showTerminal ? "secondary" : "outline"}
-                size="sm"
-                title="Terminal"
-                onClick={() => {
-                  const next = !showTerminal;
-                  setShowTerminal(next);
-                  if (next) {
-                    setShowBrowser(false);
-                    setArtifact(null);
-                    if (showDetails) {
-                      navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread }, replace: true });
-                    }
-                  }
-                }}
-              >
-                <Terminal className="h-3.5 w-3.5" />
-                <span>Terminal</span>
-              </Button>
-              <Button
-                type="button"
                 variant={showBrowser ? "secondary" : "outline"}
                 size="sm"
                 title="Browser"
@@ -294,7 +269,6 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                   const next = !showBrowser;
                   setShowBrowser(next);
                   if (next) {
-                    setShowTerminal(false);
                     setArtifact(null);
                     if (showDetails) {
                       navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread }, replace: true });
@@ -313,7 +287,6 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 onClick={() => {
                   setArtifact(null);
                   setShowBrowser(false);
-                  setShowTerminal(false);
                   navigate({
                     to: "/bots/$botId",
                     params: { botId },
@@ -334,6 +307,8 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
           <div className="flex flex-1 items-center justify-center text-xs text-zinc-500">Bot not found.</div>
         ) : mode === "traces" ? (
           <TracesView />
+        ) : viewMode === "terminal" ? (
+          <TerminalPane botId={bot.id} threadId={activeThreadId} />
         ) : (
           <ChatView
             bot={bot}
@@ -369,15 +344,11 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
         )}
       </main>
 
-      {bot && showTerminal && mode === "chat" && (
-        <TerminalPane botId={bot.id} threadId={activeThreadId} onClose={() => setShowTerminal(false)} />
-      )}
-
-      {bot && showBrowser && !showTerminal && mode === "chat" && (
+      {bot && showBrowser && mode === "chat" && (
         <BrowserPane botId={bot.id} onClose={() => setShowBrowser(false)} />
       )}
 
-      {bot && artifact && !showBrowser && !showTerminal && mode === "chat" && (
+      {bot && artifact && !showBrowser && mode === "chat" && (
         <ArtifactPane
           title={artifact.title}
           html={artifact.html}
