@@ -89,6 +89,17 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, a.Bin, a.Args...)
 	cmd.Dir = workdir
+	env := os.Environ()
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		env = append(env, "CLANKR_BIN="+exe)
+	}
+	for _, m := range req.MCPServers {
+		if m.Name == "clankr" {
+			env = append(env, "CLANKR_MCP_URL="+m.URL, "CLANKR_MCP_TOKEN="+m.BearerToken)
+			break
+		}
+	}
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return "", err
@@ -136,7 +147,9 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 
 	pending := make(map[int64]chan rpcMessage)
 	var pendMu sync.Mutex
+	var collectMu sync.Mutex
 	var collected strings.Builder
+	prompting := false
 
 	scanErr := make(chan error, 1)
 	go func() {
@@ -208,8 +221,12 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 					} `json:"update"`
 				}
 				if err := json.Unmarshal(msg.Params, &p); err == nil {
-					if p.Update.Content.Text != "" {
-						collected.WriteString(p.Update.Content.Text)
+					if p.Update.SessionUpdate == "agent_message_chunk" && p.Update.Content.Text != "" {
+						collectMu.Lock()
+						if prompting {
+							collected.WriteString(p.Update.Content.Text)
+						}
+						collectMu.Unlock()
 					}
 					if a.OnUpdate != nil {
 						a.OnUpdate(ACPUpdate{
@@ -351,13 +368,21 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 		case <-cancelDone:
 		}
 	}()
+	collectMu.Lock()
+	collected.Reset()
+	prompting = true
+	collectMu.Unlock()
 	_, err = call("session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": promptText}},
 	})
 	close(cancelDone)
+	collectMu.Lock()
+	prompting = false
+	outText := strings.TrimSpace(collected.String())
+	collectMu.Unlock()
 	if err != nil {
-		return collected.String(), err
+		return outText, err
 	}
-	return strings.TrimSpace(collected.String()), nil
+	return outText, nil
 }

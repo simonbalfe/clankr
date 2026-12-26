@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -16,6 +18,73 @@ import (
 
 	"github.com/simonbalfe/clankr/internal/runtime"
 )
+
+func runMCPToolCall(toolName, argsJSON string) {
+	url := strings.TrimSpace(os.Getenv("CLANKR_MCP_URL"))
+	token := strings.TrimSpace(os.Getenv("CLANKR_MCP_TOKEN"))
+	if url == "" {
+		fmt.Fprintln(os.Stderr, "CLANKR_MCP_URL is not set")
+		os.Exit(1)
+	}
+	if strings.TrimSpace(argsJSON) == "" {
+		argsJSON = "{}"
+	}
+	var argsObj any
+	if err := json.Unmarshal([]byte(argsJSON), &argsObj); err != nil {
+		fmt.Fprintf(os.Stderr, "invalid json args: %v\n", err)
+		os.Exit(1)
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": argsObj,
+		},
+	})
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var rpc struct {
+		Result struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			IsError bool `json:"isError"`
+		} `json:"result"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &rpc); err != nil {
+		fmt.Println(string(raw))
+		return
+	}
+	if rpc.Error != nil {
+		fmt.Fprintln(os.Stderr, rpc.Error.Message)
+		os.Exit(1)
+	}
+	for _, c := range rpc.Result.Content {
+		fmt.Println(c.Text)
+	}
+	if rpc.Result.IsError {
+		os.Exit(1)
+	}
+}
 
 func runMCPStdioBridge(url, token string) {
 	client := &http.Client{Timeout: 5 * time.Minute}
@@ -50,7 +119,16 @@ func runMCPStdioBridge(url, token string) {
 func main() {
 	mcpURL := flag.String("mcp-bridge-url", "", "")
 	mcpToken := flag.String("mcp-bridge-token", "", "")
+	callTool := flag.String("call", "", "")
 	flag.Parse()
+	if *callTool != "" {
+		argsJSON := "{}"
+		if flag.NArg() > 0 {
+			argsJSON = flag.Arg(0)
+		}
+		runMCPToolCall(*callTool, argsJSON)
+		return
+	}
 	if *mcpURL != "" {
 		runMCPStdioBridge(*mcpURL, *mcpToken)
 		return

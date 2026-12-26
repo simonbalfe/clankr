@@ -1541,7 +1541,7 @@ func (s *Supervisor) executeACPRun(execCtx, runCtx context.Context, run store.Ru
 		if strings.TrimSpace(bot.Repo) != "" {
 			preamble.WriteString("Attached repository: " + strings.TrimSpace(bot.Repo) + "\n")
 		}
-		preamble.WriteString("You have clankr MCP tools (sandbox_clone_repo, sandbox_exec, sandbox_read_file, sandbox_write_file, sandbox_create_pr, browser_open, slack_post). Always run coding/git/shell work inside the isolated sandbox via those MCP tools rather than editing host files.\n\n")
+		preamble.WriteString("Run all coding, git, shell, browser, and Slack work inside your isolated sbx microVM via the clankr bridge using bash: \"$CLANKR_BIN\" --call <tool> '<json>' (available tools: sandbox_clone_repo, sandbox_exec, sandbox_read_file, sandbox_write_file, sandbox_list_files, sandbox_create_pr, sandbox_preview, browser_open, slack_post). Never edit host files directly.\n\n")
 		preamble.WriteString(run.Prompt)
 		promptText = preamble.String()
 	}
