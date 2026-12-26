@@ -24,6 +24,7 @@ import { BrowserPane } from "./components/browser-pane";
 import { ChatView, type ChatViewMode } from "./components/chat-view";
 import { DetailsDrawer } from "./components/details-drawer";
 import { RoomView } from "./components/room-view";
+import { SessionsView } from "./components/sessions-view";
 import { BotMark } from "./components/shared";
 import { Sidebar } from "./components/sidebar";
 import { TracesView } from "./components/traces-view";
@@ -47,13 +48,14 @@ function parseBotSearch(raw: Record<string, unknown>): BotSearch {
 
 function RootShell() {
   const [showNewBot, setShowNewBot] = useState(false);
-  const { botId, roomId } = useRouterState({
+  const { botId, roomId, isSessions } = useRouterState({
     select: (s) => {
       const bm = s.location.pathname.match(/^\/bots\/([^/]+)/);
       const rm = s.location.pathname.match(/^\/rooms\/([^/]+)/);
       return {
         botId: bm ? decodeURIComponent(bm[1]) : undefined,
         roomId: rm ? decodeURIComponent(rm[1]) : undefined,
+        isSessions: s.location.pathname === "/sessions",
       };
     },
   });
@@ -68,7 +70,7 @@ function RootShell() {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white text-zinc-950">
-      <Sidebar activeBotId={botId} activeRoomId={roomId} showNewBot={showNewBot} setShowNewBot={setShowNewBot} />
+      <Sidebar activeBotId={botId} activeRoomId={roomId} activeSessions={isSessions} showNewBot={showNewBot} setShowNewBot={setShowNewBot} />
       <Outlet />
     </div>
   );
@@ -442,7 +444,13 @@ const roomRoute = createRoute({
   component: RoomPage,
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, botChatRoute, botTracesRoute, roomRoute]);
+const sessionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sessions",
+  component: SessionsView,
+});
+
+const routeTree = rootRoute.addChildren([indexRoute, botChatRoute, botTracesRoute, roomRoute, sessionsRoute]);
 
 export const router = createRouter({ routeTree });
 

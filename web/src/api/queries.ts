@@ -16,6 +16,8 @@ import type {
   Room,
   RoomMessage,
   Run,
+  SessionDetail,
+  SessionSummary,
   Skill,
   Thread,
   ThreadMessagesResponse,
@@ -41,6 +43,8 @@ export const qk = {
   roomMessages: (roomId: string) => ["rooms", roomId, "messages"] as const,
   repoNamespaces: ["repos", "namespaces"] as const,
   repos: (ns: string) => ["repos", ns] as const,
+  sessions: ["sessions"] as const,
+  session: (id: string) => ["sessions", id] as const,
 };
 
 export async function prefetchBot(qc: QueryClient, botId: string) {
@@ -165,6 +169,23 @@ export function useNamespaceRepos(namespace: string) {
     queryFn: () => api<ArtifactsRepo[]>(`/api/repos?namespace=${encodeURIComponent(namespace)}`),
     enabled: Boolean(namespace),
     staleTime: 60_000,
+  });
+}
+
+export function useSessions() {
+  return useQuery({
+    queryKey: qk.sessions,
+    queryFn: () => api<SessionSummary[]>("/api/sessions"),
+    refetchInterval: 2500,
+  });
+}
+
+export function useSessionDetail(runId: string) {
+  return useQuery({
+    queryKey: qk.session(runId),
+    queryFn: () => api<SessionDetail>(`/api/sessions/${runId}`),
+    enabled: Boolean(runId),
+    refetchInterval: 2000,
   });
 }
 

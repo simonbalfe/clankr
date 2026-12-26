@@ -80,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bots/{id}/browser/click", s.handleBrowserClick)
 	mux.HandleFunc("POST /api/bots/{id}/browser/input", s.handleBrowserInput)
 	mux.HandleFunc("POST /api/bots/{id}/browser/scroll", s.handleBrowserScroll)
+	mux.HandleFunc("GET /api/sessions", s.handleListSessions)
+	mux.HandleFunc("GET /api/sessions/{id}", s.handleGetSession)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))

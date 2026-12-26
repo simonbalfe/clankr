@@ -24,6 +24,48 @@ export type ArtifactsRepo = {
   remote?: string;
 };
 
+export type SessionSummary = {
+  request_id: string;
+  bot_id: string;
+  bot_name: string;
+  bot_repo: string;
+  thread_id: string;
+  prompt: string;
+  status: string;
+  error?: string;
+  final_answer?: string;
+  task_count: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type ACPEvent = {
+  id: number;
+  task_id: string;
+  kind: string;
+  text: string;
+  created_at: number;
+};
+
+export type SessionTask = {
+  id: string;
+  tool_name: string;
+  args_json: string;
+  status: string;
+  result: string;
+  error?: string;
+  pid?: number;
+  created_at: number;
+  updated_at: number;
+  acp_events?: ACPEvent[];
+};
+
+export type SessionDetail = {
+  run: Run;
+  bot: Bot;
+  tasks: SessionTask[];
+};
+
 export type Thread = {
   id: string;
   bot_id: string;
