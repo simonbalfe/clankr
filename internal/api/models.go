@@ -46,6 +46,8 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 
 	var models []ModelOption
 	switch provider {
+	case "pi-acp":
+		models = fetchPiModels(ctx)
 	case "openrouter":
 		models = fetchOpenRouterModels(ctx)
 	case "gemini":
@@ -200,6 +202,40 @@ func fetchOpenAIModels(ctx context.Context, apiKey string) []ModelOption {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+func fetchPiModels(ctx context.Context) []ModelOption {
+	fallback := []ModelOption{
+		{ID: "google-ai-ultra/gemini-4-neon", Name: "google-ai-ultra/gemini-4-neon"},
+		{ID: "google-ai-ultra/gemini-4-carbon", Name: "google-ai-ultra/gemini-4-carbon"},
+		{ID: "google-ai-ultra/gemini-4-hydrogen", Name: "google-ai-ultra/gemini-4-hydrogen"},
+		{ID: "claude-bridge/claude-opus-5-5", Name: "claude-bridge/claude-opus-5-5"},
+		{ID: "claude-bridge/claude-sonnet-5-5", Name: "claude-bridge/claude-sonnet-5-5"},
+	}
+	bin := os.Getenv("PI_BIN")
+	if bin == "" {
+		bin = "pi"
+	}
+	out, err := exec.CommandContext(ctx, bin, "--list-models").Output()
+	if err != nil {
+		return fallback
+	}
+	var models []ModelOption
+	for i, line := range strings.Split(string(out), "\n") {
+		if i == 0 {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 2 {
+			continue
+		}
+		id := fields[0] + "/" + fields[1]
+		models = append(models, ModelOption{ID: id, Name: id})
+	}
+	if len(models) == 0 {
+		return fallback
+	}
+	return models
 }
 
 func fetchAgyModels(ctx context.Context) []ModelOption {

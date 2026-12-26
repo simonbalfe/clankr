@@ -97,8 +97,8 @@ export function Sidebar({
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [repo, setRepo] = useState("");
-  const [provider, setProvider] = useState("agy");
-  const [model, setModel] = useState("gemini-4-neon-high");
+  const [provider, setProvider] = useState("pi-acp");
+  const [model, setModel] = useState("google-ai-ultra/gemini-4-neon");
   const [err, setErr] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {

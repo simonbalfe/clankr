@@ -224,13 +224,20 @@ export type DetailsTab = "bot" | "auth" | "tools" | "triggers" | "runs";
 export const EXECUTOR_PRESETS = ["pi-acp", "agy acp", "gemini --acp"] as const;
 
 export const PROVIDER_PRESETS = [
-  { id: "agy", label: "Antigravity (agy)" },
+  { id: "pi-acp", label: "Pi Subscription (ACP)" },
   { id: "openrouter", label: "OpenRouter (300+ models)" },
+  { id: "agy", label: "Antigravity (agy)" },
   { id: "gemini", label: "Gemini API ($100 credits)" },
   { id: "openai", label: "OpenAI API" },
 ] as const;
 
 export const MODEL_SUGGESTIONS: Record<string, string[]> = {
+  "pi-acp": [
+    "google-ai-ultra/gemini-4-neon",
+    "claude-bridge/claude-opus-5-5",
+    "claude-bridge/claude-sonnet-5-5",
+    "google-ai-ultra/gemini-4-carbon",
+  ],
   agy: ["gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-hydrogen-medium"],
   openrouter: ["anthropic/claude-sonnet-4", "openai/gpt-4.1", "google/gemini-2.5-pro", "x-ai/grok-3", "deepseek/deepseek-r1"],
   gemini: ["gemini-2.5-flash", "gemini-2.5-pro"],

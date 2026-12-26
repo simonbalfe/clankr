@@ -55,6 +55,7 @@ type Supervisor struct {
 	lastStatus   map[string]string
 	runCancels   map[string]context.CancelFunc
 	pendingPerms map[string]chan string
+	acpSessions  map[string]string
 	ctx          context.Context
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
@@ -95,6 +96,7 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 		lastStatus:   make(map[string]string),
 		runCancels:   make(map[string]context.CancelFunc),
 		pendingPerms: make(map[string]chan string),
+		acpSessions:  make(map[string]string),
 		ctx:          ctx,
 		cancel:       cancel,
 	}
@@ -1347,6 +1349,10 @@ func (s *Supervisor) executeRun(run store.Run) {
 			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
 			return
 		}
+		if bot.Provider == "pi-acp" {
+			finalOut, finalErr = s.executeACPRun(execCtx, runCtx, run, bot)
+			return
+		}
 		tasks, err := s.Store.ListRunToolTasks(s.ctx, run.RequestID)
 		if err != nil {
 			finalErr = err
@@ -1492,6 +1498,113 @@ func (s *Supervisor) executeRun(run store.Run) {
 		}
 		s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "tool_calls_queued", Payload: fmt.Sprintf("%d", len(newTasks))})
 	}
+}
+
+func (s *Supervisor) executeACPRun(execCtx, runCtx context.Context, run store.Run, bot store.Bot) (string, error) {
+	bin := strings.TrimSpace(os.Getenv("PI_ACP_BIN"))
+	if bin == "" {
+		bin = "pi-acp"
+	}
+	runner := executor.NewACPRunner(bin)
+	runner.OnUpdate = func(u executor.ACPUpdate) {
+		switch u.Kind {
+		case "tool_call":
+			label := u.Title
+			if label == "" {
+				label = "tool"
+			}
+			s.emit(Event{BotID: bot.ID, RunID: run.RequestID, Kind: "tool_started", Payload: label})
+		case "tool_call_update", "agent_message_chunk", "agent_thought_chunk":
+			s.emit(Event{BotID: bot.ID, RunID: run.RequestID, Kind: "tool_update", Payload: u.Title})
+		}
+	}
+
+	s.mu.Lock()
+	prevSessionID := s.acpSessions[run.ThreadID]
+	s.mu.Unlock()
+
+	var mcpServers []executor.MCPServerSpec
+	if s.LocalMCPURL != "" {
+		mcpServers = append(mcpServers, executor.MCPServerSpec{
+			Name:        "clankr",
+			URL:         strings.TrimRight(s.LocalMCPURL, "/") + "/mcp/bots/" + bot.ID,
+			BearerToken: s.LocalMCPToken,
+		})
+	}
+
+	promptText := run.Prompt
+	if prevSessionID == "" {
+		var preamble strings.Builder
+		if strings.TrimSpace(bot.Role) != "" {
+			preamble.WriteString("Role: " + strings.TrimSpace(bot.Role) + "\n")
+		}
+		if strings.TrimSpace(bot.Repo) != "" {
+			preamble.WriteString("Attached repository: " + strings.TrimSpace(bot.Repo) + "\n")
+		}
+		preamble.WriteString("You have clankr MCP tools (sandbox_clone_repo, sandbox_exec, sandbox_read_file, sandbox_write_file, sandbox_create_pr, browser_open, slack_post). Always run coding/git/shell work inside the isolated sandbox via those MCP tools rather than editing host files.\n\n")
+		preamble.WriteString(run.Prompt)
+		promptText = preamble.String()
+	}
+
+	var chatSpan *trace.SpanBuilder
+	if s.Tracer != nil {
+		_, chatSpan = s.Tracer.Start(runCtx, "acp_session", bot.Model)
+		chatSpan.SetAgent(bot.ID, bot.Name, run.ThreadID).
+			SetModel(bot.Provider, bot.Model).
+			SetInput(promptText)
+	}
+	start := time.Now()
+	out, err := runner.Run(execCtx, executor.Request{
+		Workdir:     bot.Workdir,
+		SessionFile: prevSessionID,
+		Prompt:      promptText,
+		Model:       bot.Model,
+		IsResume:    prevSessionID != "",
+		MCPServers:  mcpServers,
+		OnSessionID: func(sid string) {
+			s.mu.Lock()
+			s.acpSessions[run.ThreadID] = sid
+			s.mu.Unlock()
+		},
+	})
+	if chatSpan != nil {
+		chatSpan.End(out, err)
+	}
+	spanStatus := "ok"
+	spanErr := ""
+	if err != nil {
+		spanStatus = "error"
+		spanErr = err.Error()
+	}
+	_ = s.Store.RecordSpan(s.ctx, store.TelemetrySpan{
+		BotID:        bot.ID,
+		RunID:        run.RequestID,
+		Kind:         "acp",
+		Name:         "pi-acp",
+		Provider:     bot.Provider,
+		Model:        bot.Model,
+		Status:       spanStatus,
+		LatencyMS:    time.Since(start).Milliseconds(),
+		OutputTokens: store.EstimateTokens(out),
+		Error:        spanErr,
+	})
+	if err != nil {
+		if execCtx.Err() != nil && s.ctx.Err() == nil {
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "cancelled", out, "cancelled by user")
+			s.emit(Event{BotID: bot.ID, RunID: run.RequestID, Kind: "run_cancelled", Payload: "cancelled by user"})
+			return out, nil
+		}
+		_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", out, err.Error())
+		s.emit(Event{BotID: bot.ID, RunID: run.RequestID, Kind: "run_failed", Payload: err.Error()})
+		return out, err
+	}
+	if err := s.Store.SaveAssistantTurn(s.ctx, run, out, nil, nil); err != nil {
+		_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", out, err.Error())
+		return out, err
+	}
+	_ = s.Store.CompleteRun(s.ctx, run.RequestID, "done", out, "")
+	s.emit(Event{BotID: bot.ID, RunID: run.RequestID, Kind: "run_done", Payload: out})
+	return out, nil
 }
 
 func (s *Supervisor) runToolTask(runCtx context.Context, bot store.Bot, t store.ToolTask) {

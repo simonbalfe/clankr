@@ -289,8 +289,18 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 		}
 	}
 	if sessionID == "" {
+		exe, _ := os.Executable()
 		mcpList := make([]map[string]any, 0, len(req.MCPServers))
 		for _, m := range req.MCPServers {
+			if exe != "" && strings.HasPrefix(m.URL, "http://127.0.0.1") {
+				mcpList = append(mcpList, map[string]any{
+					"name":    m.Name,
+					"command": exe,
+					"args":    []string{"--mcp-bridge-url", m.URL, "--mcp-bridge-token", m.BearerToken},
+					"env":     []map[string]string{},
+				})
+				continue
+			}
 			headers := []map[string]string{}
 			if m.BearerToken != "" {
 				headers = append(headers, map[string]string{"name": "Authorization", "value": "Bearer " + m.BearerToken})
@@ -316,6 +326,16 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 			return "", err
 		}
 		sessionID = created.SessionID
+	}
+	if req.OnSessionID != nil && sessionID != "" {
+		req.OnSessionID(sessionID)
+	}
+	if strings.TrimSpace(req.Model) != "" {
+		_, _ = call("session/set_config_option", map[string]any{
+			"sessionId": sessionID,
+			"configId":  "model",
+			"value":     strings.TrimSpace(req.Model),
+		})
 	}
 
 	promptText := req.Prompt

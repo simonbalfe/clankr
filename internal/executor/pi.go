@@ -20,9 +20,11 @@ type Request struct {
 	Workdir     string
 	SessionFile string
 	Prompt      string
+	Model       string
 	IsResume    bool
 	MCPServers  []MCPServerSpec
 	OnStart     func(pid int)
+	OnSessionID func(sessionID string)
 }
 
 type Runner interface {
