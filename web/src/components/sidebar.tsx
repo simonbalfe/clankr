@@ -204,7 +204,7 @@ export function Sidebar({
         />
       </div>
       {dragging && <div className="fixed inset-0 z-20 cursor-col-resize" />}
-      <div className="flex h-14 items-center justify-between border-b border-zinc-200 px-3">
+      <div className="flex h-11 items-center justify-between border-b border-zinc-200 px-2.5">
         <Link to="/" className="flex h-9 items-center gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900">
           <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-900 text-white">
             <SquareTerminal className="h-4 w-4" />
@@ -316,7 +316,7 @@ export function Sidebar({
               onMouseEnter={() => void prefetchBot(qc, b.id)}
               onFocus={() => void prefetchBot(qc, b.id)}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900",
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900",
                 active ? "bg-zinc-200/80 text-zinc-950" : "text-zinc-700 hover:bg-zinc-100"
               )}
             >
@@ -398,7 +398,7 @@ export function Sidebar({
               to="/rooms/$roomId"
               params={{ roomId: r.id }}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900",
+                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900",
                 active ? "bg-zinc-200/80 text-zinc-950" : "text-zinc-700 hover:bg-zinc-100"
               )}
             >

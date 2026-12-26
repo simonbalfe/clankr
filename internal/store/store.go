@@ -1164,6 +1164,28 @@ func (s *Store) ListThreads(ctx context.Context, botID string) ([]Thread, error)
 	return out, rows.Err()
 }
 
+func (s *Store) ClearStaleRuns(ctx context.Context) (int64, error) {
+	bots, err := s.ListBots(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, b := range bots {
+		adb, err := s.actorDB(b.ID)
+		if err != nil {
+			continue
+		}
+		res, err := adb.ExecContext(ctx, `DELETE FROM runs WHERE status IN ('done', 'failed')`)
+		if err != nil {
+			continue
+		}
+		n, _ := res.RowsAffected()
+		total += n
+		_, _ = adb.ExecContext(ctx, `DELETE FROM tool_tasks WHERE run_id NOT IN (SELECT request_id FROM runs)`)
+	}
+	return total, nil
+}
+
 func (s *Store) ListBotRuns(ctx context.Context, botID string) ([]Run, error) {
 	adb, err := s.actorDB(botID)
 	if err != nil {

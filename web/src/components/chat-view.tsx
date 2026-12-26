@@ -119,8 +119,8 @@ export function ChatView({
 
   return (
     <>
-      <div className="flex-1 overflow-y-auto px-6 py-8">
-        <div className="mx-auto flex max-w-2xl flex-col gap-6">
+      <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div className="mx-auto flex max-w-2xl flex-col gap-3.5">
           {compaction && (
             <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs text-zinc-600">
               <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
@@ -245,12 +245,12 @@ export function ChatView({
         </div>
       </div>
 
-      <div className="shrink-0 bg-white px-6 pb-5 pt-2">
+      <div className="shrink-0 bg-white px-4 pb-3 pt-1.5">
         <div className="mx-auto max-w-2xl">
-          {sendErr && <div className="mb-1.5 text-xs font-medium text-red-500">{sendErr}</div>}
+          {sendErr && <div className="mb-1 text-xs font-medium text-red-500">{sendErr}</div>}
           <form
             onSubmit={handleSubmit}
-            className="flex items-end gap-2 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-2 shadow-xs focus-within:border-zinc-400"
+            className="flex items-end gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-1.5 shadow-2xs focus-within:border-zinc-400"
           >
             <textarea
               ref={textareaRef}

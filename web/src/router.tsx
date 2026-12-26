@@ -172,7 +172,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   return (
     <>
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             {bot && <BotMark name={bot.name} active />}
             <div className="min-w-0">

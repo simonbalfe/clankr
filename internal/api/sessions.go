@@ -98,3 +98,12 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"tasks": details,
 	})
 }
+
+func (s *Server) handleClearStaleSessions(w http.ResponseWriter, r *http.Request) {
+	deleted, err := s.Store.ClearStaleRuns(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
