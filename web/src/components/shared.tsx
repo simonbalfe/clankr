@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { marked } from "marked";
 import { useModels } from "../api/queries";
 import { MODEL_SUGGESTIONS } from "../api/types";
@@ -39,6 +40,44 @@ function splitWidgets(text: string): Segment[] {
   return out;
 }
 
+function tryPrettyJSON(text: string): string | null {
+  const t = text.trim();
+  if (!((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]")))) {
+    return null;
+  }
+  try {
+    return JSON.stringify(JSON.parse(t), null, 2);
+  } catch {
+    return null;
+  }
+}
+
+function JSONBlock({ formatted }: { formatted: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50/80">
+      <div className="flex items-center justify-between border-b border-zinc-200/80 px-3 py-1.5">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">JSON</span>
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(formatted);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
+          }}
+          className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+      <pre className="max-h-96 overflow-auto px-3.5 py-2.5 font-mono text-[12px] leading-[1.6] text-zinc-800">
+        {formatted}
+      </pre>
+    </div>
+  );
+}
+
 export function Markdown({
   text,
   invert,
@@ -50,8 +89,13 @@ export function Markdown({
   activeArtifactHtml?: string;
   onOpenArtifact?: (html: string, title: string) => void;
 }) {
+  const prettyJSON = useMemo(() => (!invert ? tryPrettyJSON(text || "") : null), [text, invert]);
   const segments = useMemo(() => splitWidgets(text || ""), [text]);
   const hasWidgets = segments.some((s) => s.kind === "widget");
+
+  if (prettyJSON) {
+    return <JSONBlock formatted={prettyJSON} />;
+  }
 
   if (!hasWidgets) {
     const html = marked.parse(text || "") as string;

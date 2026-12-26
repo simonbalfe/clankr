@@ -262,9 +262,11 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               </Button>
               <Button
                 type="button"
-                variant={showBrowser ? "secondary" : "outline"}
+                variant={showBrowser ? "secondary" : "ghost"}
                 size="sm"
+                className="h-8 gap-1.5 px-2"
                 title="Browser"
+                aria-label="Browser"
                 onClick={() => {
                   const next = !showBrowser;
                   setShowBrowser(next);
@@ -277,13 +279,15 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }}
               >
                 <Globe className="h-3.5 w-3.5" />
-                <span>Browser</span>
+                <span className="hidden xl:inline">Browser</span>
               </Button>
               <Button
                 type="button"
-                variant={showDetails ? "secondary" : "outline"}
+                variant={showDetails ? "secondary" : "ghost"}
                 size="sm"
+                className="h-8 gap-1.5 px-2"
                 title="Details"
+                aria-label="Details"
                 onClick={() => {
                   setArtifact(null);
                   setShowBrowser(false);
@@ -297,7 +301,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 }}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Details</span>
+                <span className="hidden xl:inline">Details</span>
               </Button>
             </div>
           )}
