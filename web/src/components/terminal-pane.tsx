@@ -107,7 +107,7 @@ function AnsiOutput({ text, fallbackClass }: { text: string; fallbackClass?: str
   );
 }
 
-function LivePTYView({ botId, cmd, nonce }: { botId: string; cmd: "shell" | "claude" | "pi"; nonce: number }) {
+function LivePTYView({ botId, cmd, nonce }: { botId: string; cmd: "shell" | "agy" | "claude" | "pi"; nonce: number }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<"connecting" | "connected" | "closed">("connecting");
 
@@ -221,7 +221,7 @@ export function TerminalPane({
 }) {
   const { data } = useThreadMessages(botId, threadId);
   const [termMode, setTermMode] = useState<"log" | "pty">("log");
-  const [ptyCmd, setPtyCmd] = useState<"shell" | "claude" | "pi">("shell");
+  const [ptyCmd, setPtyCmd] = useState<"shell" | "agy" | "claude" | "pi">("shell");
   const [ptyNonce, setPtyNonce] = useState(0);
   const [manual, setManual] = useState<TermEntry[]>([]);
   const [clearedAt, setClearedAt] = useState(0);
@@ -370,7 +370,7 @@ export function TerminalPane({
           </div>
           {termMode === "pty" && (
             <div className="flex items-center gap-1 text-[11px]">
-              {(["shell", "claude", "pi"] as const).map((m) => (
+              {(["shell", "agy", "claude", "pi"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"

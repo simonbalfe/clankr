@@ -59,8 +59,10 @@ func (s *Server) handleBotPTY(w http.ResponseWriter, r *http.Request) {
 				sbxBin = candidate
 			}
 		}
-		remoteCmd := "command -v tmux >/dev/null 2>&1 && tmux new-session -A -s clankr || bash -l"
-		if mode == "claude" {
+		remoteCmd := "export PATH=\"$HOME/.local/bin:$PATH\"; command -v tmux >/dev/null 2>&1 && tmux new-session -A -s clankr || bash -l"
+		if mode == "agy" {
+			remoteCmd = "export PATH=\"$HOME/.local/bin:$PATH\"; if ! command -v agy >/dev/null 2>&1; then curl -fsSL https://antigravity.google/cli/install.sh | bash; fi; command -v tmux >/dev/null 2>&1 && tmux new-session -A -s clankr-agy 'export PATH=\"$HOME/.local/bin:$PATH\"; agy' || agy"
+		} else if mode == "claude" {
 			remoteCmd = "command -v tmux >/dev/null 2>&1 && tmux new-session -A -s clankr-claude 'claude' || claude"
 		} else if mode == "pi" {
 			remoteCmd = "command -v tmux >/dev/null 2>&1 && tmux new-session -A -s clankr-pi 'pi' || pi"
