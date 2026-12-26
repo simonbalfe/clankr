@@ -79,10 +79,17 @@ export function ResizableRightPane({
         aria-label="Resize panel"
         onMouseDown={startDrag}
         className={cn(
-          "absolute bottom-0 left-0 top-0 z-30 w-1.5 -translate-x-1/2 cursor-col-resize transition-colors",
-          dragging ? "bg-zinc-500/60" : "hover:bg-zinc-400/50"
+          "group absolute bottom-0 left-0 top-0 z-30 flex w-2.5 -translate-x-1/2 cursor-col-resize items-center justify-center transition-colors",
+          dragging ? "bg-zinc-500/30" : "hover:bg-zinc-400/20"
         )}
-      />
+      >
+        <div
+          className={cn(
+            "h-10 w-1 rounded-full transition-colors",
+            dragging ? "bg-zinc-400" : "bg-zinc-400/40 group-hover:bg-zinc-400"
+          )}
+        />
+      </div>
       {dragging && <div className="fixed inset-0 z-20 cursor-col-resize" />}
       {children}
     </aside>

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { GitBranch, Hash, Moon, Plus, SquareTerminal, Sun, Terminal, X } from "lucide-react";
+import { GitBranch, Hash, Moon, PanelLeftClose, PanelLeftOpen, Plus, SquareTerminal, Sun, Terminal, X } from "lucide-react";
 import { prefetchBot, useBots, useCreateBot, useCreateRoom, useRooms } from "../api/queries";
 import { MODEL_SUGGESTIONS, PROVIDER_PRESETS } from "../api/types";
 import { cn } from "../lib/utils";
@@ -36,6 +36,56 @@ export function Sidebar({
   const [roomMembers, setRoomMembers] = useState<string[]>([]);
   const [roomErr, setRoomErr] = useState("");
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("clankr-sidebar-collapsed") === "1");
+  const [width, setWidth] = useState(() => {
+    const raw = Number(localStorage.getItem("clankr-sidebar-width"));
+    return Number.isFinite(raw) && raw >= 200 && raw <= 420 ? raw : 256;
+  });
+  const [dragging, setDragging] = useState(false);
+  const draggingRef = useRef(false);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: MouseEvent) => {
+      if (!draggingRef.current) return;
+      if (e.clientX < 140) {
+        setCollapsed(true);
+        localStorage.setItem("clankr-sidebar-collapsed", "1");
+        return;
+      }
+      setCollapsed(false);
+      localStorage.setItem("clankr-sidebar-collapsed", "0");
+      const next = Math.max(200, Math.min(420, e.clientX));
+      setWidth(next);
+      localStorage.setItem("clankr-sidebar-width", String(next));
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+      setDragging(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [dragging]);
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapsed(next);
+    localStorage.setItem("clankr-sidebar-collapsed", next ? "1" : "0");
+  }
+
+  function startDrag(e: React.MouseEvent) {
+    e.preventDefault();
+    draggingRef.current = true;
+    setDragging(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }
 
   function toggleTheme() {
     const next = !dark;
@@ -99,8 +149,61 @@ export function Sidebar({
     }
   }
 
+  if (collapsed) {
+    return (
+      <aside className="flex w-12 shrink-0 flex-col items-center border-r border-zinc-200 bg-zinc-50/70 py-3 gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          title="Expand sidebar"
+          aria-label="Expand sidebar"
+          onClick={toggleCollapsed}
+        >
+          <PanelLeftOpen className="h-4 w-4" />
+        </Button>
+        <Link to="/sessions" title="Sessions">
+          <Button type="button" variant={activeSessions ? "secondary" : "ghost"} size="icon" aria-label="Sessions">
+            <Terminal className="h-4 w-4" />
+          </Button>
+        </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          title={dark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label="Toggle theme"
+          onClick={toggleTheme}
+        >
+          {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </Button>
+      </aside>
+    );
+  }
+
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50/70">
+    <aside
+      style={{ width }}
+      className="relative flex shrink-0 flex-col border-r border-zinc-200 bg-zinc-50/70"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        onMouseDown={startDrag}
+        className={cn(
+          "group absolute bottom-0 right-0 top-0 z-30 flex w-2.5 translate-x-1/2 cursor-col-resize items-center justify-center transition-colors",
+          dragging ? "bg-zinc-500/30" : "hover:bg-zinc-400/20"
+        )}
+      >
+        <div
+          className={cn(
+            "h-10 w-1 rounded-full transition-colors",
+            dragging ? "bg-zinc-400" : "bg-zinc-400/40 group-hover:bg-zinc-400"
+          )}
+        />
+      </div>
+      {dragging && <div className="fixed inset-0 z-20 cursor-col-resize" />}
       <div className="flex h-14 items-center justify-between border-b border-zinc-200 px-3">
         <Link to="/" className="flex h-9 items-center gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900">
           <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-900 text-white">
@@ -109,6 +212,16 @@ export function Sidebar({
           <span className="text-sm font-semibold tracking-tight text-zinc-900">clankr</span>
         </Link>
         <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            title="Collapse sidebar"
+            aria-label="Collapse sidebar"
+            onClick={toggleCollapsed}
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </Button>
           <Button
             type="button"
             variant="ghost"
