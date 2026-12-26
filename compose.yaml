@@ -1,0 +1,16 @@
+services:
+  clankr:
+    build: .
+    image: clankr:latest
+    container_name: clankr
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "100.90.117.9:8787:8787"
+      - "127.0.0.1:8789:8789"
+    volumes:
+      - clankr_data:/app/data
+
+volumes:
+  clankr_data:
