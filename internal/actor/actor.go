@@ -47,15 +47,17 @@ type Supervisor struct {
 	SessionDir  string
 	IdleTimeout time.Duration
 
-	mu         sync.Mutex
-	actors     map[string]*botActor
-	subs       map[string]map[chan Event]struct{}
-	botMsgHops map[string]int
-	activeRuns map[string]int
-	lastStatus map[string]string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wg         sync.WaitGroup
+	mu           sync.Mutex
+	actors       map[string]*botActor
+	subs         map[string]map[chan Event]struct{}
+	botMsgHops   map[string]int
+	activeRuns   map[string]int
+	lastStatus   map[string]string
+	runCancels   map[string]context.CancelFunc
+	pendingPerms map[string]chan string
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
 }
 
 const maxBotMessageHops = 3
@@ -86,13 +88,15 @@ func NewSupervisor(st *store.Store, client llm.Client, runner executor.Runner, s
 		Executor:    runner,
 		SessionDir:  sessionDir,
 		IdleTimeout: 5 * time.Minute,
-		actors:      make(map[string]*botActor),
-		subs:        make(map[string]map[chan Event]struct{}),
-		botMsgHops:  make(map[string]int),
-		activeRuns:  make(map[string]int),
-		lastStatus:  make(map[string]string),
-		ctx:         ctx,
-		cancel:     cancel,
+		actors:       make(map[string]*botActor),
+		subs:         make(map[string]map[chan Event]struct{}),
+		botMsgHops:   make(map[string]int),
+		activeRuns:   make(map[string]int),
+		lastStatus:   make(map[string]string),
+		runCancels:   make(map[string]context.CancelFunc),
+		pendingPerms: make(map[string]chan string),
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 	s.registerBuiltinTools()
 	return s
@@ -1228,13 +1232,77 @@ func (s *Supervisor) ClientForBot(bot store.Bot) llm.Client {
 	}
 }
 
+func (s *Supervisor) CancelRun(ctx context.Context, requestID string) (bool, error) {
+	run, err := s.Store.GetRun(ctx, requestID)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	cancelFn, live := s.runCancels[requestID]
+	s.mu.Unlock()
+	if live && cancelFn != nil {
+		cancelFn()
+	}
+	if run.Status == "queued" || run.Status == "running" {
+		_ = s.Store.CompleteRun(ctx, requestID, "cancelled", "", "cancelled by user")
+		s.emit(Event{BotID: run.BotID, RunID: requestID, Kind: "run_cancelled", Payload: "cancelled by user"})
+		return true, nil
+	}
+	return live, nil
+}
+
+func (s *Supervisor) SteerRun(ctx context.Context, requestID, message string, interrupt bool) (store.Run, error) {
+	run, err := s.Store.GetRun(ctx, requestID)
+	if err != nil {
+		return store.Run{}, err
+	}
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return store.Run{}, fmt.Errorf("message is required")
+	}
+	if interrupt {
+		_, _ = s.CancelRun(ctx, requestID)
+		next, _, err := s.Submit(ctx, store.Run{
+			BotID:    run.BotID,
+			ThreadID: run.ThreadID,
+			Prompt:   msg,
+		})
+		return next, err
+	}
+	if err := s.Store.AppendUserMessage(ctx, run.BotID, run.ThreadID, requestID, msg); err != nil {
+		return store.Run{}, err
+	}
+	s.emit(Event{BotID: run.BotID, RunID: requestID, Kind: "run_steered", Payload: msg})
+	return run, nil
+}
+
+func (s *Supervisor) ResolvePermission(permID, optionID string) bool {
+	s.mu.Lock()
+	ch, ok := s.pendingPerms[permID]
+	if ok {
+		delete(s.pendingPerms, permID)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- optionID:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Supervisor) executeRun(run store.Run) {
+	execCtx, execCancel := context.WithCancel(s.ctx)
 	s.mu.Lock()
 	s.activeRuns[run.BotID]++
 	s.lastStatus[run.BotID] = "running"
+	s.runCancels[run.RequestID] = execCancel
 	s.mu.Unlock()
 	s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_started", Payload: run.Prompt})
-	runCtx := trace.WithTrace(s.ctx, run.TraceID, run.ParentSpanID)
+	runCtx := trace.WithTrace(execCtx, run.TraceID, run.ParentSpanID)
 	var rootSpan *trace.SpanBuilder
 	if s.Tracer != nil {
 		botForTrace, _ := s.Store.GetBot(s.ctx, run.BotID)
@@ -1247,11 +1315,13 @@ func (s *Supervisor) executeRun(run store.Run) {
 	var finalErr error
 	var totalInTok, totalOutTok int
 	defer func() {
+		execCancel()
 		s.mu.Lock()
+		delete(s.runCancels, run.RequestID)
 		if s.activeRuns[run.BotID] > 0 {
 			s.activeRuns[run.BotID]--
 		}
-		if finalErr != nil {
+		if finalErr != nil && execCtx.Err() == nil {
 			s.lastStatus[run.BotID] = "failed"
 		} else {
 			s.lastStatus[run.BotID] = "idle"
@@ -1264,6 +1334,11 @@ func (s *Supervisor) executeRun(run store.Run) {
 
 	for {
 		if s.ctx.Err() != nil {
+			return
+		}
+		if execCtx.Err() != nil {
+			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "cancelled", "", "cancelled by user")
+			s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_cancelled", Payload: "cancelled by user"})
 			return
 		}
 		bot, err := s.Store.GetBot(s.ctx, run.BotID)
@@ -1292,6 +1367,11 @@ func (s *Supervisor) executeRun(run store.Run) {
 				if s.ctx.Err() != nil {
 					return
 				}
+				if execCtx.Err() != nil {
+					_ = s.Store.CompleteRun(s.ctx, run.RequestID, "cancelled", "", "cancelled by user")
+					s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_cancelled", Payload: "cancelled by user"})
+					return
+				}
 			}
 		}
 		if pendingRan {
@@ -1302,8 +1382,13 @@ func (s *Supervisor) executeRun(run store.Run) {
 		skills, _ := s.Store.ListSkills(s.ctx)
 		allBots, _ := s.Store.ListBots(s.ctx)
 		sysPrompt := buildSystemPrompt(bot, skills, allBots)
-		_, compacted, err := compact.Run(s.ctx, s.Store, client, bot, run.ThreadID, false, sysPrompt)
+		_, compacted, err := compact.Run(execCtx, s.Store, client, bot, run.ThreadID, false, sysPrompt)
 		if err != nil {
+			if execCtx.Err() != nil && s.ctx.Err() == nil {
+				_ = s.Store.CompleteRun(s.ctx, run.RequestID, "cancelled", "", "cancelled by user")
+				s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_cancelled", Payload: "cancelled by user"})
+				return
+			}
 			finalErr = err
 			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
 			return
@@ -1335,7 +1420,7 @@ func (s *Supervisor) executeRun(run store.Run) {
 				SetInput(chatMsgs)
 		}
 		llmStart := time.Now()
-		resp, err := client.Chat(s.ctx, llm.ChatRequest{
+		resp, err := client.Chat(execCtx, llm.ChatRequest{
 			Model:    bot.Model,
 			Messages: chatMsgs,
 			Tools:    s.Tools.Specs(),
@@ -1367,6 +1452,11 @@ func (s *Supervisor) executeRun(run store.Run) {
 			Error:        spanErr,
 		})
 		if err != nil {
+			if execCtx.Err() != nil && s.ctx.Err() == nil {
+				_ = s.Store.CompleteRun(s.ctx, run.RequestID, "cancelled", "", "cancelled by user")
+				s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_cancelled", Payload: "cancelled by user"})
+				return
+			}
 			finalErr = err
 			_ = s.Store.CompleteRun(s.ctx, run.RequestID, "failed", "", err.Error())
 			s.emit(Event{BotID: run.BotID, RunID: run.RequestID, Kind: "run_failed", Payload: err.Error()})

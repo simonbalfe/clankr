@@ -230,6 +230,37 @@ export function useSendRun(botId: string) {
   });
 }
 
+export function useCancelSession(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (requestId: string) =>
+      api<{ cancelled: boolean }>(`/api/sessions/${requestId}/cancel`, { method: "POST" }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.runs(botId) });
+      qc.invalidateQueries({ queryKey: qk.sessions });
+      qc.invalidateQueries({ queryKey: qk.bots });
+    },
+  });
+}
+
+export function useSteerSession(botId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { requestId: string; message: string; interrupt?: boolean }) =>
+      api<Run>(`/api/sessions/${body.requestId}/steer`, {
+        method: "POST",
+        body: JSON.stringify({ message: body.message, interrupt: Boolean(body.interrupt) }),
+      }),
+    onSuccess: (run) => {
+      qc.invalidateQueries({ queryKey: qk.runs(botId) });
+      qc.invalidateQueries({ queryKey: qk.sessions });
+      if (run.thread_id) {
+        qc.invalidateQueries({ queryKey: qk.messages(botId, run.thread_id) });
+      }
+    },
+  });
+}
+
 export function useCompactThread(botId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -471,7 +502,8 @@ export function useBotEvents(botId: string) {
         else if (parsed.kind === "tool_started") setThinkingLabel(`Running ${parsed.payload}`);
         else if (parsed.kind === "tool_update") setThinkingLabel("Executor working");
         else if (parsed.kind === "compacted") setThinkingLabel("Compacting memory");
-        else if (parsed.kind === "run_done" || parsed.kind === "run_failed" || parsed.kind === "needs_human") {
+        else if (parsed.kind === "run_steered") setThinkingLabel("Redirecting");
+        else if (parsed.kind === "run_done" || parsed.kind === "run_failed" || parsed.kind === "run_cancelled" || parsed.kind === "needs_human") {
           setThinkingLabel("");
         }
       } catch {}
@@ -488,6 +520,8 @@ export function useBotEvents(botId: string) {
       "compacted",
       "run_done",
       "run_failed",
+      "run_cancelled",
+      "run_steered",
       "needs_human",
     ];
     kinds.forEach((k) => es.addEventListener(k, onEv));

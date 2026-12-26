@@ -81,9 +81,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/bots/{id}/browser/input", s.handleBrowserInput)
 	mux.HandleFunc("POST /api/bots/{id}/browser/scroll", s.handleBrowserScroll)
 	mux.HandleFunc("POST /api/bots/{id}/sandbox/exec", s.handleSandboxExec)
+	mux.HandleFunc("GET /api/bots/{id}/pty", s.handleBotPTY)
 	mux.HandleFunc("GET /api/sessions", s.handleListSessions)
 	mux.HandleFunc("DELETE /api/sessions/stale", s.handleClearStaleSessions)
 	mux.HandleFunc("GET /api/sessions/{id}", s.handleGetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/cancel", s.handleCancelSession)
+	mux.HandleFunc("POST /api/sessions/{id}/steer", s.handleSteerSession)
+	mux.HandleFunc("POST /api/sessions/{id}/permission", s.handleSessionPermission)
 
 	if s.StaticDir != "" {
 		fs := http.FileServer(http.Dir(s.StaticDir))

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp } from "lucide-react";
-import { useBotRuns, useSendRun, useThreadMessages } from "../api/queries";
+import { ArrowUp, CornerDownRight, Square } from "lucide-react";
+import { useBotRuns, useCancelSession, useSendRun, useSteerSession, useThreadMessages } from "../api/queries";
 import type { Bot, Message } from "../api/types";
 import { cn } from "../lib/utils";
 import { Markdown } from "./shared";
@@ -43,6 +43,8 @@ export function ChatView({
   const { data, isLoading } = useThreadMessages(bot.id, threadId);
   const { data: runs = [] } = useBotRuns(bot.id);
   const sendRun = useSendRun(bot.id);
+  const cancelSession = useCancelSession(bot.id);
+  const steerSession = useSteerSession(bot.id);
 
   const messages = data?.messages ?? [];
   const compaction = data?.latest_compaction ?? null;
@@ -51,6 +53,10 @@ export function ChatView({
     () => runs.find((r) => r.thread_id === threadId) ?? null,
     [runs, threadId]
   );
+  const activeRun =
+    latestThreadRun && (latestThreadRun.status === "running" || latestThreadRun.status === "queued")
+      ? latestThreadRun
+      : null;
   const showPending = Boolean(
     pendingMsg && !messages.some((m) => m.role === "user" && m.content === pendingMsg.text)
   );
@@ -82,14 +88,38 @@ export function ChatView({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }
 
-  async function submitPrompt(overrideText?: string) {
+  async function handleStopRun() {
+    if (!activeRun || cancelSession.isPending) return;
+    setSendErr("");
+    try {
+      await cancelSession.mutateAsync(activeRun.request_id);
+      setThinkingLabel("");
+    } catch (err) {
+      setSendErr(err instanceof Error ? err.message : "Failed to stop run");
+    }
+  }
+
+  async function submitPrompt(overrideText?: string, interrupt = false) {
     const text = (overrideText ?? prompt).trim();
-    if (!text || sendRun.isPending) return;
+    if (!text || sendRun.isPending || steerSession.isPending) return;
     if (overrideText === undefined) {
       setPrompt("");
       if (textareaRef.current) textareaRef.current.style.height = "auto";
     }
     setSendErr("");
+    if (activeRun) {
+      try {
+        await steerSession.mutateAsync({
+          requestId: activeRun.request_id,
+          message: text,
+          interrupt,
+        });
+        setThinkingLabel(interrupt ? "Redirecting" : "Steering queued");
+      } catch (err) {
+        setSendErr(err instanceof Error ? err.message : "Failed to steer run");
+      }
+      return;
+    }
     setPendingMsg({ text, threadId });
     setThinkingLabel("Thinking");
     try {
@@ -107,13 +137,23 @@ export function ChatView({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    submitPrompt();
+    submitPrompt(undefined, false);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape" && activeRun) {
+      e.preventDefault();
+      void handleStopRun();
+      return;
+    }
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && activeRun) {
+      e.preventDefault();
+      void submitPrompt(undefined, true);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      submitPrompt();
+      void submitPrompt(undefined, false);
     }
   }
 
@@ -213,20 +253,37 @@ export function ChatView({
             </div>
           )}
 
-          {thinkingLabel && (
-            <div className="flex justify-start">
+          {(thinkingLabel || activeRun) && (
+            <div className="flex items-center justify-start gap-2">
               <div className="inline-flex items-center gap-2.5 rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-1.5 text-xs text-zinc-600">
                 <span className="flex items-center gap-1">
                   <span className="thinking-dot" />
                   <span className="thinking-dot" />
                   <span className="thinking-dot" />
                 </span>
-                <span>{thinkingLabel}</span>
+                <span>{thinkingLabel || "Working"}</span>
               </div>
+              {activeRun && (
+                <button
+                  type="button"
+                  onClick={handleStopRun}
+                  disabled={cancelSession.isPending}
+                  className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-400 hover:bg-red-500/20 cursor-pointer"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              )}
             </div>
           )}
 
-          {!thinkingLabel && latestThreadRun?.status === "failed" && latestThreadRun.error && (
+          {!thinkingLabel && !activeRun && latestThreadRun?.status === "cancelled" && (
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-500">
+              Run stopped by user.
+            </div>
+          )}
+
+          {!thinkingLabel && !activeRun && latestThreadRun?.status === "failed" && latestThreadRun.error && (
             <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
               Run failed: {latestThreadRun.error}
             </div>
@@ -256,7 +313,11 @@ export function ChatView({
               ref={textareaRef}
               rows={1}
               className="max-h-40 min-h-[38px] flex-1 resize-none border-0 !bg-transparent px-2.5 py-2 text-sm leading-5 text-zinc-950 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
-              placeholder={`Message ${bot.name}...`}
+              placeholder={
+                activeRun
+                  ? `Steer ${bot.name}... (Enter to queue, ⌘Enter to interrupt, Esc to stop)`
+                  : `Message ${bot.name}...`
+              }
               value={prompt}
               onChange={(e) => {
                 setPrompt(e.target.value);
@@ -264,8 +325,29 @@ export function ChatView({
               }}
               onKeyDown={handleKeyDown}
             />
-            <Button type="submit" size="icon" className="h-9 w-9 rounded-xl" disabled={!prompt.trim() || sendRun.isPending} aria-label="Send">
-              <ArrowUp className="h-4 w-4" />
+            {activeRun && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 rounded-xl border-red-500/40 text-red-400 hover:bg-red-500/15"
+                onClick={handleStopRun}
+                disabled={cancelSession.isPending}
+                title="Stop run (Esc)"
+                aria-label="Stop"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </Button>
+            )}
+            <Button
+              type="submit"
+              size="icon"
+              className="h-9 w-9 rounded-xl"
+              disabled={!prompt.trim() || sendRun.isPending || steerSession.isPending}
+              title={activeRun ? "Steer running bot" : "Send"}
+              aria-label={activeRun ? "Steer" : "Send"}
+            >
+              {activeRun ? <CornerDownRight className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />}
             </Button>
           </form>
         </div>

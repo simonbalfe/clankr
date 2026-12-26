@@ -746,6 +746,20 @@ func (s *Store) SubmitRun(ctx context.Context, r Run) (Run, bool, error) {
 	return r, true, nil
 }
 
+func (s *Store) AppendUserMessage(ctx context.Context, botID, threadID, runID, content string) error {
+	adb, err := s.actorDB(botID)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	_, err = adb.ExecContext(ctx, `
+		INSERT INTO messages (thread_id, run_id, role, content, tool_calls_json, tool_call_id, tokens, created_at)
+		VALUES (?, ?, 'user', ?, '[]', '', ?, ?)`,
+		threadID, runID, content, EstimateTokens(content), now,
+	)
+	return err
+}
+
 func (s *Store) GetRun(ctx context.Context, requestID string) (Run, error) {
 	botID, err := s.botForRun(ctx, requestID)
 	if err != nil {

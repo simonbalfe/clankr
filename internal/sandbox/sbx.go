@@ -85,6 +85,13 @@ func (s *SBXProvider) sandboxName(botID string) string {
 	return "clankr-" + safeID(botID)
 }
 
+func (s *SBXProvider) EnsureSandboxName(ctx context.Context, botID string) (string, error) {
+	if _, err := s.ensureSandbox(ctx, botID); err != nil {
+		return "", err
+	}
+	return s.sandboxName(botID), nil
+}
+
 func (s *SBXProvider) doJSON(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	if s.APIKey == "" {
 		return nil, fmt.Errorf("SBX_API_KEY is not set and no saved sbx login key was found")

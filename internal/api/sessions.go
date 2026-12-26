@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 
@@ -106,4 +108,55 @@ func (s *Server) handleClearStaleSessions(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+}
+
+func (s *Server) handleCancelSession(w http.ResponseWriter, r *http.Request) {
+	if s.Sup == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("supervisor unavailable"))
+		return
+	}
+	cancelled, err := s.Sup.CancelRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cancelled": cancelled})
+}
+
+func (s *Server) handleSteerSession(w http.ResponseWriter, r *http.Request) {
+	if s.Sup == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("supervisor unavailable"))
+		return
+	}
+	var in struct {
+		Message   string `json:"message"`
+		Interrupt bool   `json:"interrupt"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	run, err := s.Sup.SteerRun(r.Context(), r.PathValue("id"), in.Message, in.Interrupt)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) handleSessionPermission(w http.ResponseWriter, r *http.Request) {
+	if s.Sup == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("supervisor unavailable"))
+		return
+	}
+	var in struct {
+		PermissionID string `json:"permission_id"`
+		OptionID     string `json:"option_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	ok := s.Sup.ResolvePermission(in.PermissionID, in.OptionID)
+	writeJSON(w, http.StatusOK, map[string]any{"resolved": ok})
 }

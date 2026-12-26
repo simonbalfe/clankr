@@ -26,13 +26,30 @@ type ACPUpdate struct {
 	SessionID string
 	Kind      string
 	Text      string
+	Title     string
+	Status    string
 	Raw       json.RawMessage
 }
 
+type PermissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+}
+
+type PermissionRequest struct {
+	SessionID string             `json:"sessionId"`
+	Title     string             `json:"title"`
+	Kind      string             `json:"kind"`
+	Options   []PermissionOption `json:"options"`
+	Raw       json.RawMessage    `json:"raw"`
+}
+
 type ACPRunner struct {
-	Bin      string
-	Args     []string
-	OnUpdate func(ACPUpdate)
+	Bin          string
+	Args         []string
+	OnUpdate     func(ACPUpdate)
+	OnPermission func(ctx context.Context, req PermissionRequest) (string, error)
 }
 
 func NewACPRunner(bin string, args ...string) *ACPRunner {
@@ -136,10 +153,42 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 			}
 			if msg.Method != "" && msg.ID != nil {
 				if msg.Method == "session/request_permission" {
-					res, _ := json.Marshal(map[string]any{
-						"outcome": map[string]any{"outcome": "selected", "optionId": "allow_once"},
-					})
-					_ = send(rpcMessage{ID: msg.ID, Result: res})
+					go func(reqID *int64, params json.RawMessage) {
+						optionID := "allow_once"
+						var p struct {
+							SessionID string `json:"sessionId"`
+							ToolCall  struct {
+								Title string `json:"title"`
+								Kind  string `json:"kind"`
+							} `json:"toolCall"`
+							Options []PermissionOption `json:"options"`
+						}
+						_ = json.Unmarshal(params, &p)
+						if len(p.Options) > 0 {
+							optionID = p.Options[0].OptionID
+						}
+						if a.OnPermission != nil {
+							if chosen, err := a.OnPermission(ctx, PermissionRequest{
+								SessionID: p.SessionID,
+								Title:     p.ToolCall.Title,
+								Kind:      p.ToolCall.Kind,
+								Options:   p.Options,
+								Raw:       params,
+							}); err == nil && chosen != "" {
+								optionID = chosen
+							} else if err != nil {
+								res, _ := json.Marshal(map[string]any{
+									"outcome": map[string]any{"outcome": "cancelled"},
+								})
+								_ = send(rpcMessage{ID: reqID, Result: res})
+								return
+							}
+						}
+						res, _ := json.Marshal(map[string]any{
+							"outcome": map[string]any{"outcome": "selected", "optionId": optionID},
+						})
+						_ = send(rpcMessage{ID: reqID, Result: res})
+					}(msg.ID, msg.Params)
 				} else {
 					_ = send(rpcMessage{ID: msg.ID, Error: &rpcError{Code: -32601, Message: "method not found"}})
 				}
@@ -150,6 +199,8 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 					SessionID string `json:"sessionId"`
 					Update    struct {
 						SessionUpdate string `json:"sessionUpdate"`
+						Title         string `json:"title"`
+						Status        string `json:"status"`
 						Content       struct {
 							Type string `json:"type"`
 							Text string `json:"text"`
@@ -165,6 +216,8 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 							SessionID: p.SessionID,
 							Kind:      p.Update.SessionUpdate,
 							Text:      p.Update.Content.Text,
+							Title:     p.Update.Title,
+							Status:    p.Update.Status,
 							Raw:       msg.Params,
 						})
 					}
@@ -269,10 +322,20 @@ func (a *ACPRunner) Run(ctx context.Context, req Request) (string, error) {
 	if req.IsResume {
 		promptText = "Continue from where you left off: " + req.Prompt
 	}
+	cancelDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			rawCancel, _ := json.Marshal(map[string]any{"sessionId": sessionID})
+			_ = send(rpcMessage{Method: "session/cancel", Params: rawCancel})
+		case <-cancelDone:
+		}
+	}()
 	_, err = call("session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": promptText}},
 	})
+	close(cancelDone)
 	if err != nil {
 		return collected.String(), err
 	}
