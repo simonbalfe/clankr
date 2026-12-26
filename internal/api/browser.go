@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (s *Server) handleBrowserFrame(w http.ResponseWriter, r *http.Request) {
@@ -123,4 +124,29 @@ func (s *Server) handleBrowserScroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, frame)
+}
+
+func (s *Server) handleSandboxExec(w http.ResponseWriter, r *http.Request) {
+	if s.Sup == nil || s.Sup.Sandbox == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("sandbox provider is not configured"))
+		return
+	}
+	var in struct {
+		Command string `json:"command"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	bot, err := s.Store.GetBot(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	res, err := s.Sup.Sandbox.Exec(r.Context(), bot.ID, bot.Workdir, in.Command, 30*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -9,7 +9,7 @@ import {
   useRouterState,
   useSearch,
 } from "@tanstack/react-router";
-import { Activity, GitBranch, Globe, Minimize2, SlidersHorizontal, SquarePen } from "lucide-react";
+import { Activity, GitBranch, Globe, Minimize2, SlidersHorizontal, SquarePen, Terminal } from "lucide-react";
 import {
   useBotEvents,
   useBotRuns,
@@ -27,6 +27,7 @@ import { RoomView } from "./components/room-view";
 import { SessionsView } from "./components/sessions-view";
 import { BotMark } from "./components/shared";
 import { Sidebar } from "./components/sidebar";
+import { TerminalPane } from "./components/terminal-pane";
 import { TracesView } from "./components/traces-view";
 import { ArtifactPane } from "./components/widget-frame";
 import { Button } from "./components/ui/button";
@@ -106,6 +107,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   const { events, thinkingLabel, setThinkingLabel } = useBotEvents(botId);
   const [artifact, setArtifact] = useState<{ html: string; title: string } | null>(null);
   const [showBrowser, setShowBrowser] = useState(false);
+  const [showTerminal, setShowTerminal] = useState(false);
   const [viewMode, setViewMode] = useState<ChatViewMode>(() =>
     localStorage.getItem(`clankr-view-${botId}`) === "activity" ? "activity" : "chat"
   );
@@ -122,6 +124,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
   useEffect(() => {
     setArtifact(null);
     setShowBrowser(false);
+    setShowTerminal(false);
   }, [botId, search.thread, mode]);
 
   const wasActiveRef = useRef(false);
@@ -264,6 +267,26 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
               </Button>
               <Button
                 type="button"
+                variant={showTerminal ? "secondary" : "outline"}
+                size="sm"
+                title="Terminal"
+                onClick={() => {
+                  const next = !showTerminal;
+                  setShowTerminal(next);
+                  if (next) {
+                    setShowBrowser(false);
+                    setArtifact(null);
+                    if (showDetails) {
+                      navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread }, replace: true });
+                    }
+                  }
+                }}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                <span>Terminal</span>
+              </Button>
+              <Button
+                type="button"
                 variant={showBrowser ? "secondary" : "outline"}
                 size="sm"
                 title="Browser"
@@ -271,6 +294,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                   const next = !showBrowser;
                   setShowBrowser(next);
                   if (next) {
+                    setShowTerminal(false);
                     setArtifact(null);
                     if (showDetails) {
                       navigate({ to: "/bots/$botId", params: { botId }, search: { thread: search.thread }, replace: true });
@@ -289,6 +313,7 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
                 onClick={() => {
                   setArtifact(null);
                   setShowBrowser(false);
+                  setShowTerminal(false);
                   navigate({
                     to: "/bots/$botId",
                     params: { botId },
@@ -344,11 +369,15 @@ function BotWorkspace({ mode }: { mode: "chat" | "traces" }) {
         )}
       </main>
 
-      {bot && showBrowser && mode === "chat" && (
+      {bot && showTerminal && mode === "chat" && (
+        <TerminalPane botId={bot.id} threadId={activeThreadId} onClose={() => setShowTerminal(false)} />
+      )}
+
+      {bot && showBrowser && !showTerminal && mode === "chat" && (
         <BrowserPane botId={bot.id} onClose={() => setShowBrowser(false)} />
       )}
 
-      {bot && artifact && !showBrowser && mode === "chat" && (
+      {bot && artifact && !showBrowser && !showTerminal && mode === "chat" && (
         <ArtifactPane
           title={artifact.title}
           html={artifact.html}

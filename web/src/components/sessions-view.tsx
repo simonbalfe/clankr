@@ -1,13 +1,11 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, CheckCircle2, Clock, Columns3, GitBranch, List, Terminal, Trash2, X, XCircle } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Columns3, List, Terminal, Trash2 } from "lucide-react";
 import { api } from "../api/client";
-import { qk, useSessionDetail, useSessions } from "../api/queries";
+import { qk, useSessions } from "../api/queries";
 import type { SessionSummary } from "../api/types";
 import { cn } from "../lib/utils";
-import { ResizableRightPane } from "./resizable-pane";
-import { BotMark, Markdown } from "./shared";
 import { Button } from "./ui/button";
 
 function timeAgo(ms: number): string {
@@ -18,31 +16,6 @@ function timeAgo(ms: number): string {
   const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr}h ago`;
   return `${Math.floor(hr / 24)}d ago`;
-}
-
-function StatusBadge({ status }: { status: string }) {
-  if (status === "running" || status === "queued") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-        {status}
-      </span>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-400">
-        <XCircle className="h-3 w-3" />
-        failed
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-zinc-200 px-2 py-0.5 text-[11px] font-medium text-zinc-600">
-      <CheckCircle2 className="h-3 w-3" />
-      done
-    </span>
-  );
 }
 
 function cleanSessionTitle(prompt: string): string {
@@ -122,134 +95,11 @@ function SessionCard({
   );
 }
 
-function SessionInspector({
-  runId,
-  onClose,
-}: {
-  runId: string;
-  onClose?: () => void;
-}) {
-  const { data: detail } = useSessionDetail(runId);
-
-  if (!detail) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-6 text-xs text-zinc-500">
-        Loading session...
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <BotMark name={detail.bot.name || "bot"} active />
-          <span className="truncate text-sm font-semibold text-zinc-950">{detail.bot.name}</span>
-          <StatusBadge status={detail.run.status} />
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Link
-            to="/bots/$botId"
-            params={{ botId: detail.run.bot_id }}
-            search={{ thread: detail.run.thread_id }}
-          >
-            <Button type="button" variant="outline" size="sm">
-              <span>Chat</span>
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Button>
-          </Link>
-          {onClose && (
-            <Button type="button" variant="ghost" size="icon" aria-label="Close session details" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-y-auto px-5 py-5">
-        <div className="space-y-5">
-          <div>
-            <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Prompt</div>
-            <div className="user-bubble rounded-xl px-4 py-3 text-xs leading-relaxed">
-              <Markdown text={detail.run.prompt} invert />
-            </div>
-          </div>
-
-          {detail.tasks.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Execution Steps ({detail.tasks.length})
-              </div>
-              {detail.tasks.map((t, idx) => (
-                <details
-                  key={t.id}
-                  className="rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2 text-xs"
-                  open={t.status === "running" || t.status === "error"}
-                >
-                  <summary className="flex cursor-pointer select-none items-center justify-between gap-2 font-mono text-xs text-zinc-800">
-                    <span className="truncate">
-                      {idx + 1}. {t.tool_name}
-                    </span>
-                    <StatusBadge status={t.status === "ok" ? "done" : t.status} />
-                  </summary>
-                  <div className="mt-2 space-y-2">
-                    {t.args_json && (
-                      <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-600">
-                        {t.args_json}
-                      </pre>
-                    )}
-                    {t.acp_events && t.acp_events.length > 0 && (
-                      <div className="space-y-1 rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-600">
-                        {t.acp_events.map((ev) => (
-                          <div key={ev.id} className="whitespace-pre-wrap break-words">
-                            <span className="text-zinc-400">[{ev.kind}]</span> {ev.text}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {t.result && (
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-zinc-200 bg-white p-2 font-mono text-[11px] text-zinc-700">
-                        {t.result}
-                      </pre>
-                    )}
-                    {t.error && (
-                      <div className="rounded border border-red-500/30 bg-red-500/10 p-2 font-mono text-[11px] text-red-400">
-                        {t.error}
-                      </div>
-                    )}
-                  </div>
-                </details>
-              ))}
-            </div>
-          )}
-
-          {detail.run.error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400">
-              Run failed: {detail.run.error}
-            </div>
-          )}
-
-          {detail.run.final_answer && (
-            <div>
-              <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                Final Response
-              </div>
-              <div className="text-sm leading-7 text-zinc-900">
-                <Markdown text={detail.run.final_answer} />
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </>
-  );
-}
-
 export function SessionsView() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { data: sessions = [], isLoading } = useSessions();
   const [layout, setLayout] = useState<"board" | "list">("board");
-  const [selectedId, setSelectedId] = useState("");
   const [clearing, setClearing] = useState(false);
   const [hiddenIds, setHiddenIds] = useState<string[]>(() => {
     try {
@@ -264,6 +114,14 @@ export function SessionsView() {
   const failedSessions = visibleSessions.filter((s) => s.status === "failed");
   const doneSessions = visibleSessions.filter((s) => s.status === "done");
 
+  function openSession(s: SessionSummary) {
+    navigate({
+      to: "/bots/$botId",
+      params: { botId: s.bot_id },
+      search: { thread: s.thread_id },
+    });
+  }
+
   async function handleClearStale() {
     setClearing(true);
     const staleIds = visibleSessions
@@ -272,7 +130,6 @@ export function SessionsView() {
     const nextHidden = Array.from(new Set([...hiddenIds, ...staleIds]));
     setHiddenIds(nextHidden);
     localStorage.setItem("clankr-cleared-sessions", JSON.stringify(nextHidden));
-    if (staleIds.includes(selectedId)) setSelectedId("");
     try {
       await api("/api/sessions/stale", { method: "DELETE" });
       await qc.invalidateQueries({ queryKey: qk.sessions });
@@ -360,8 +217,8 @@ export function SessionsView() {
                     <SessionCard
                       key={s.request_id}
                       s={s}
-                      active={s.request_id === selectedId}
-                      onClick={() => setSelectedId((prev) => (prev === s.request_id ? "" : s.request_id))}
+                      active={false}
+                      onClick={() => openSession(s)}
                     />
                   ))}
                   {!isLoading && col.items.length === 0 && (
@@ -378,20 +235,14 @@ export function SessionsView() {
                 <SessionCard
                   key={s.request_id}
                   s={s}
-                  active={s.request_id === selectedId}
-                  onClick={() => setSelectedId((prev) => (prev === s.request_id ? "" : s.request_id))}
+                  active={false}
+                  onClick={() => openSession(s)}
                 />
               ))}
             </div>
           </div>
         )}
       </main>
-
-      {selectedId && (
-        <ResizableRightPane storageKey="session-detail" defaultWidth={460} minWidth={340} className="bg-white">
-          <SessionInspector runId={selectedId} onClose={() => setSelectedId("")} />
-        </ResizableRightPane>
-      )}
     </div>
   );
 }
