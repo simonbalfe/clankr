@@ -140,10 +140,25 @@ func main() {
 	}
 	defer app.Close()
 
+	host := runtime.EnvOr("HOST", "127.0.0.1")
 	port := runtime.EnvOr("PORT", "8787")
 	srv := &http.Server{
-		Addr:    "127.0.0.1:" + port,
+		Addr:    host + ":" + port,
 		Handler: app.Handler(runtime.EnvOr("CLANKR_WEB_DIR", "web/dist")),
+	}
+
+	var hookSrv *http.Server
+	if hookPort := strings.TrimSpace(os.Getenv("WEBHOOK_PORT")); hookPort != "" {
+		hookSrv = &http.Server{
+			Addr:    host + ":" + hookPort,
+			Handler: app.WebhookHandler(),
+		}
+		go func() {
+			log.Printf("clankr webhook-only listener on http://%s", hookSrv.Addr)
+			if err := hookSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatal(err)
+			}
+		}()
 	}
 
 	go func() {
@@ -156,5 +171,8 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	if hookSrv != nil {
+		_ = hookSrv.Close()
+	}
 	_ = srv.Close()
 }

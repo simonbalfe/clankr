@@ -96,6 +96,15 @@ func (a *App) Handler(staticDir string) http.Handler {
 	}).Handler()
 }
 
+func (a *App) WebhookHandler() http.Handler {
+	return (&api.Server{
+		Store:  a.Store,
+		Tracer: a.Tracer,
+		Sup:    a.Sup,
+		Auth:   a.Auth,
+	}).WebhookOnlyHandler()
+}
+
 func (a *App) Close() {
 	if a.Sup != nil {
 		a.Sup.Stop()

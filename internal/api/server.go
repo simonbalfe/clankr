@@ -103,6 +103,15 @@ func (s *Server) Handler() http.Handler {
 	return cors(mux)
 }
 
+func (s *Server) WebhookOnlyHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("POST /api/webhooks/{id}", s.handleFireWebhook)
+	return cors(mux)
+}
+
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
