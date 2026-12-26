@@ -49,4 +49,9 @@ func TestRunChainedToolsAndAllowlist(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "allowed_tools") {
 		t.Fatalf("expected allowlist denial, got %v", err)
 	}
+
+	_, err = Run(context.Background(), `const r = await fetch("https://example.com"); return r.status;`, []string{"sandbox_*"}, caller)
+	if err == nil {
+		t.Fatalf("expected outbound fetch to be blocked by globalOutbound: null")
+	}
 }

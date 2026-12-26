@@ -191,7 +191,7 @@ func (s *Supervisor) registerBuiltinTools() {
 	})
 	s.Tools.Register(tools.Tool{
 		Name:        "code_exec",
-		Description: "Execute a JavaScript (ES2023) snippet inside an isolated QuickJS Wasm sandbox (zero host files, zero secrets, 64MB RAM limit). Chain multiple host tools in one turn via `await tools.<tool_name>(args)` (or `await tools.call(name, args)`) and return a JSON value.",
+		Description: "Execute a JavaScript (ES2023) snippet inside an isolated Cloudflare workerd V8 isolate (zero host files, zero outbound network, zero secrets). Chain multiple host tools in one turn via `await tools.<tool_name>(args)` (or `await tools.call(name, args)`) and return a JSON value.",
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
