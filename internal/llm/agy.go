@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/simonbalfe/clankr/internal/store"
 )
@@ -103,7 +104,15 @@ func formatAgyPrompt(msgs []ChatMessage, tools []ToolSpec) string {
 		sb.WriteString("\n")
 	}
 	for _, m := range msgs {
-		fmt.Fprintf(&sb, "[%s]\n%s\n\n", strings.ToUpper(m.Role), m.Content)
+		content := m.Content
+		if len(m.ToolCalls) > 0 {
+			tcJSON, _ := json.Marshal(m.ToolCalls)
+			if content != "" {
+				content += "\n"
+			}
+			content += "Tool calls: " + string(tcJSON)
+		}
+		fmt.Fprintf(&sb, "[%s]\n%s\n\n", strings.ToUpper(m.Role), content)
 	}
 	return sb.String()
 }
@@ -124,11 +133,9 @@ func parseAgyResponse(text string) ChatResponse {
 	}
 	if strings.HasPrefix(trimmed, "{") && json.Unmarshal([]byte(trimmed), &envelope) == nil && len(envelope.ToolCalls) > 0 {
 		calls := make([]store.ToolCall, 0, len(envelope.ToolCalls))
+		ts := time.Now().UnixNano()
 		for i, tc := range envelope.ToolCalls {
-			id := tc.ID
-			if id == "" {
-				id = fmt.Sprintf("agy-tc-%d", i+1)
-			}
+			id := fmt.Sprintf("agy-%d-%d", ts, i+1)
 			calls = append(calls, store.ToolCall{
 				ID:   id,
 				Type: "function",
